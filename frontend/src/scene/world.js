@@ -99,6 +99,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         active: false,
         releasing: false,
         pending: null,     // released item waiting for the server's copy
+        early: null,       // the server's copy, if it arrived before the hand-over
+        awaiting: false,   // between tapping release and the server's copy arriving
         saved: { pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 60 },
         look: new THREE.Vector3(),
         anim: null,        // per-frame function(dt) -> false when finished
@@ -318,6 +320,15 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             // The lantern already left the pier: give it the saved wish.
             maker.pending.wish = wish;
             maker.pending = null;
+            maker.awaiting = false;
+            return;
+        }
+        if (own && maker.awaiting) {
+            // The server answered before the lantern left the pier (fast
+            // connection): keep its copy for the hand-over instead of
+            // launching a second lantern.
+            maker.early = wish;
+            maker.awaiting = false;
             return;
         }
         if (own) {
@@ -591,6 +602,9 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     function releaseComposer(wish) {
         if (!maker.active || maker.releasing) return;
         maker.releasing = true;
+        maker.awaiting = true;
+        maker.early = null;
+        maker.pending = null;
         const style = hero.style;
         const followFrom = new THREE.Vector3();
         const back = maker.saved.target.clone();
@@ -620,7 +634,12 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
                 });
                 item.age = 1.2;
                 item.spin *= 0.5;
-                maker.pending = item;
+                if (maker.early) {
+                    item.wish = maker.early; // saved copy (with its id) already here
+                    maker.early = null;
+                } else {
+                    maker.pending = item;
+                }
                 rememberOwn(item);
                 hero.group.visible = false;
                 camStart = { pos: camera.position.clone(), look: maker.look.clone(), fov: camera.fov };

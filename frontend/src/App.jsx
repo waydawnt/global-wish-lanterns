@@ -127,6 +127,8 @@ function getCameraPreference() {
     try { return localStorage.getItem(CAMERA_KEY) === 'free' ? 'free' : 'shore'; } catch { return 'shore'; }
 }
 
+const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+
 function Toggle({ checked, onChange, children }) {
     return (
         <label className="settings-toggle">
@@ -149,7 +151,9 @@ function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, 
                         Free camera
                     </Toggle>
                     <div className="settings-hint">
-                        {cameraMode === 'free' ? 'Drag to orbit · right-drag to move · scroll to zoom' : 'Drag to look around · scroll to zoom'}
+                        {TOUCH
+                            ? (cameraMode === 'free' ? 'Drag to orbit · two fingers to move and zoom' : 'Drag to look around')
+                            : (cameraMode === 'free' ? 'Drag to orbit · right-drag to move · scroll to zoom' : 'Drag to look around · scroll to zoom')}
                     </div>
 
                     <div className="quality-title">Sound</div>
