@@ -13,7 +13,7 @@ import { LanternSystem, HeroLantern } from './lanterns.js';
 import { LabelPool } from './labels.js';
 import { createFireflies } from './fireflies.js';
 import { playPlip } from '../ambience.js';
-import { createTerrain, shoreZ } from './terrain.js';
+import { createTerrain, shoreZ, terrainHeight, landDistance } from './terrain.js';
 import { createStructures } from './structures.js';
 import { createVegetation } from './vegetation.js';
 import { createSnow } from './snow.js';
@@ -114,6 +114,26 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const ownItems = [];
     let nightItem = null; // the wish of the night, once set
     let lanterns = null;
+
+    // Free camera: never inside the ground or beyond the ring of hills.
+    // Moving into a slope slides you up over it instead of through it.
+    const FREE_RADIUS = 360;      // the treeline wall stands at ~420 m
+    const CAMERA_CLEARANCE = 1.8; // metres above the water and the beach
+    const CANOPY = 19;            // the tallest pines; woods start ~6 m inland
+    function clampToValley(v, clearance) {
+        const r = Math.hypot(v.x, v.z);
+        if (r > FREE_RADIUS) { v.x *= FREE_RADIUS / r; v.z *= FREE_RADIUS / r; }
+        // over the woods, glide above the treetops instead of through them
+        const woods = THREE.MathUtils.smoothstep(landDistance(v.x, v.z), 3, 9);
+        const floor = Math.max(0, terrainHeight(v.x, v.z)) + THREE.MathUtils.lerp(clearance, Math.max(clearance, CANOPY), woods);
+        if (v.y < floor) v.y = floor;
+    }
+    function keepAboveGround() {
+        clampToValley(controls.target, 0.5);
+        clampToValley(camera.position, CAMERA_CLEARANCE);
+        if (camera.position.y > 110) camera.position.y = 110;
+        camera.lookAt(controls.target);
+    }
 
     function setCameraMode(mode) {
         if (mode === cameraMode) return;
@@ -762,7 +782,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
                 if (intro.t >= 1) intro = null;
             }
             controls.update();
-            if (cameraMode === 'free') camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.6, 110);
+            if (cameraMode === 'free') keepAboveGround();
         }
         if (hero.group.visible) hero.update(elapsed);
 
