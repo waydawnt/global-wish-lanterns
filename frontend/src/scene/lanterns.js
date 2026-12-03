@@ -308,7 +308,7 @@ export class LanternSystem {
      * Screen-space picking: the lantern nearest to the click (in pixels),
      * preferring closer lanterns. Works even for tiny distant lanterns.
      */
-    pick(clientX, clientY, camera, width, height) {
+    pick(clientX, clientY, camera, width, height, minRadiusPx = 16) {
         let best = -1;
         let bestScore = Infinity;
         const focal = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
@@ -322,7 +322,7 @@ export class LanternSystem {
             const sy = (-_v.y * 0.5 + 0.5) * height;
             const dpx = Math.hypot(sx - clientX, sy - clientY);
             const distance = camera.position.distanceTo(_p);
-            const radiusPx = Math.max(16, (0.7 * it.scale / distance) * focal);
+            const radiusPx = Math.max(minRadiusPx, (0.7 * it.scale / distance) * focal);
             if (dpx > radiusPx) continue;
             const score = dpx / radiusPx + distance * 0.002;
             if (score < bestScore) { bestScore = score; best = i; }

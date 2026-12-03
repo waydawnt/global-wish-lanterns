@@ -327,7 +327,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         const rect = renderer.domElement.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
-        const item = lanterns.pick(x, y, camera, rect.width, rect.height);
+        const item = lanterns.pick(x, y, camera, rect.width, rect.height, e.pointerType === 'touch' ? 28 : 16); // fingers are wider than cursors
         if (item) {
             onLanternClick?.(item.wish);
             return;
