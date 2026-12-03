@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { shoreZ, landDistance, terrainHeight, fbm2 } from './terrain.js';
 
-// Reeds + cattails along the shallows, lily pads with a few glowing lotus
-// flowers near the pier, and pine woods on the banks. Every kind is a single
+// Quiet, dark framing for the lanterns: reeds + cattails in the shallows,
+// lily pads near the pier, and pine woods on the banks. Nothing here glows. Every kind is a single
 // InstancedMesh (one draw call each).
 
 function rng(seed) {
@@ -109,7 +109,7 @@ export function createVegetation(tier) {
     const disposables = [];
 
     // --- Reeds & cattails in clumps along the shallows ---------------------
-    const reedCount = Math.round(5200 * scale);
+    const reedCount = Math.round(3200 * scale);
     const reedGeo = reedGeometry();
     const reedMat = new THREE.MeshStandardMaterial({ color: 0x2a3518, roughness: 0.9, side: THREE.DoubleSide });
     addSway(reedMat, uniforms, 0.05);
@@ -149,8 +149,8 @@ export function createVegetation(tier) {
     group.add(reeds, heads);
     disposables.push(reedGeo, reedMat, headGeo, headMat);
 
-    // --- Lily pads and glowing lotus flowers ------------------------------
-    const padCount = Math.round(180 * Math.max(scale, 0.5));
+    // --- Lily pads (dark, matte) -----------------------------------------
+    const padCount = Math.round(110 * Math.max(scale, 0.5));
     const padShape = new THREE.Shape();
     padShape.moveTo(0, 0);
     padShape.absarc(0, 0, 1, 0.25, Math.PI * 2 - 0.05, false);
@@ -159,10 +159,7 @@ export function createVegetation(tier) {
     padGeo.rotateX(-Math.PI / 2);
     const padMat = new THREE.MeshStandardMaterial({ color: 0x0f1a0a, roughness: 0.85, metalness: 0 });
     const pads = new THREE.InstancedMesh(padGeo, padMat, padCount);
-    const lotusGeo = new THREE.SphereGeometry(0.07, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-    const lotusMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.1, 0.55, 0.75) });
-    const lotus = new THREE.InstancedMesh(lotusGeo, lotusMat, Math.ceil(padCount * 0.12));
-    let padN = 0, lotusN = 0;
+    let padN = 0;
     const padGroups = 14;
     for (let g = 0; g < padGroups; g++) {
         const side = g % 2 ? 1 : -1;
@@ -180,17 +177,11 @@ export function createVegetation(tier) {
             _q.setFromEuler(_e);
             _s.set(s, 1, s);
             pads.setMatrixAt(padN++, _m.compose(_p, _q, _s));
-            if (r() < 0.12 && lotusN < lotus.count) {
-                _s.set(1, 0.8, 1);
-                _p.y = 0.02;
-                lotus.setMatrixAt(lotusN++, _m.compose(_p, _q, _s));
-            }
         }
     }
     pads.count = padN;
-    lotus.count = lotusN;
-    group.add(pads, lotus);
-    disposables.push(padGeo, padMat, lotusGeo, lotusMat);
+    group.add(pads);
+    disposables.push(padGeo, padMat);
 
     // --- Pine woods on the banks -----------------------------------------
     const treeCount = Math.round(900 * scale);
@@ -220,7 +211,7 @@ export function createVegetation(tier) {
     group.add(pines);
     disposables.push(pineGeo, pineMat);
 
-    for (const m of [reeds, heads, pads, lotus, pines]) {
+    for (const m of [reeds, heads, pads, pines]) {
         m.instanceMatrix.needsUpdate = true;
         m.computeBoundingSphere();
     }

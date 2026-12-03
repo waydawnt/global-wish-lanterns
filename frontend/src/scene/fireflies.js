@@ -39,7 +39,7 @@ void main() {
     float d = length(c);
     float core = smoothstep(0.5, 0.0, d);
     float a = core * core;
-    vec3 col = vec3(0.70, 1.00, 0.30) * (0.15 + 2.6 * vGlow) * a;
+    vec3 col = vec3(1.00, 0.78, 0.35) * (0.05 + 1.1 * vGlow) * a; // warm, faint sparks
     gl_FragColor = vec4(col, 1.0);
     #include <fog_fragment>
 }
@@ -50,7 +50,7 @@ export function createFireflies(count, center) {
     const seeds = new Float32Array(count * 4);
     for (let i = 0; i < count; i++) {
         // Most hover near the viewer's shore and reeds, some out over the water.
-        const nearShore = Math.random() < 0.7;
+        const nearShore = true; // only around the reeds, never out in the lantern sky
         const angle = nearShore
             ? (Math.random() < 0.5 ? Math.PI * 0.5 : -Math.PI * 0.5) + (Math.random() - 0.5) * 1.6 + Math.PI
             : Math.random() * Math.PI * 2;

@@ -1,144 +1,13 @@
 import * as THREE from 'three';
-import { NOISE_GLSL } from './shaders/noise.glsl.js';
+import {
+    LANTERN_HEIGHT, SHAPE_DEFS, getShapeGeometry, getFlameGeometry, disposeGeometryCache,
+    createSharedUniforms, createLanternMaterials,
+} from './lanternMesh.js';
+import { SHAPES, PAPER_BY_ID, FLAME_BY_ID, PATTERN_BY_ID, styleForWish, normalizeStyle } from '../lanternStyles.js';
 
-// All lanterns are drawn with two InstancedMeshes (paper shell + flame), so
-// 1,500 lanterns cost two draw calls. Motion is simulated on the CPU with a
-// cheap buoyancy + wind model.
-
-const LANTERN_HEIGHT = 1.2;
-const FLAME_Y = 0.14;
-
-// Paper tints (linear RGB): warm white, amber, peach, rose-gold.
-const PAPER_TINTS = [
-    [1.0, 0.50, 0.17],
-    [1.0, 0.42, 0.11],
-    [1.0, 0.56, 0.24],
-    [1.0, 0.38, 0.13],
-    [1.0, 0.60, 0.30],
-];
-
-function lanternGeometry(radialSegments) {
-    // Sky-lantern profile: open bottom ring, widening body, rounded crown.
-    const pts = [
-        [0.30, 0.00], [0.33, 0.12], [0.38, 0.35], [0.43, 0.62], [0.46, 0.86],
-        [0.46, 1.00], [0.43, 1.09], [0.36, 1.15], [0.24, 1.19], [0.10, 1.20], [0.0, 1.20],
-    ].map(([r, y]) => new THREE.Vector2(r, y));
-    const g = new THREE.LatheGeometry(pts, radialSegments);
-    g.deleteAttribute('uv');
-    return g;
-}
-
-
-// Shared vertex helper: keeps far lanterns at least uMinPx tall on screen so
-// they read as warm lanterns, never as star-like points.
-const MIN_SIZE_GLSL = /* glsl */ `
-uniform float uPixelAngle;   // radians per pixel (vertical)
-uniform float uMinPx;
-float lanternEnlarge(out vec3 centre) {
-    centre = vec3(0.0, ${(0.6).toFixed(2)}, 0.0);
-    vec4 c = viewMatrix * modelMatrix * instanceMatrix * vec4(centre, 1.0);
-    float s = length(instanceMatrix[0].xyz);
-    float px = (${LANTERN_HEIGHT.toFixed(2)} * s) / max(-c.z * uPixelAngle, 1e-6);
-    return max(1.0, uMinPx / max(px, 1e-3));
-}
-`;
-
-const lanternVertex = /* glsl */ `
-attribute vec3 aTint;
-attribute vec2 aSeed;          // x = random seed, y = brightness boost
-varying vec3 vLocal;
-varying vec3 vTint;
-varying vec2 vSeed;
-varying float vFar;
-${MIN_SIZE_GLSL}
-#include <fog_pars_vertex>
-void main() {
-    vLocal = position;
-    vTint = aTint;
-    vSeed = aSeed;
-    vec3 centre;
-    float k = lanternEnlarge(centre);
-    vFar = k;
-    vec3 p = (position - centre) * k + centre;
-    vec4 mvPosition = viewMatrix * modelMatrix * instanceMatrix * vec4(p, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-    #include <fog_vertex>
-}
-`;
-
-const lanternFragment = /* glsl */ `
-uniform float uTime;
-varying vec3 vLocal;
-varying vec3 vTint;
-varying vec2 vSeed;
-varying float vFar;
-#include <fog_pars_fragment>
-${NOISE_GLSL}
-
-void main() {
-    float h = vLocal.y / ${LANTERN_HEIGHT.toFixed(2)};
-
-    // Candle flicker: smooth noise, unique per lantern.
-    float flick = 0.82 + 0.18 * vnoise(vec3(uTime * 6.0, vSeed.x * 50.0, 0.0))
-                       + 0.06 * sin(uTime * 23.0 + vSeed.x * 90.0);
-
-    // Light from the flame falls off across the paper.
-    vec3 flamePos = vec3(0.0, ${FLAME_Y.toFixed(2)}, 0.0);
-    float d = length(vLocal - flamePos);
-    float light = 1.0 / (1.0 + d * d * 3.2);
-
-    // Paper fibres and slight wrinkles.
-    float fibre = 0.9 + 0.1 * vnoise(vLocal * vec3(26.0, 9.0, 26.0) + vSeed.x * 10.0);
-
-    // Bamboo frame: 8 vertical ribs and the bottom hoop cast dark lines.
-    float a = atan(vLocal.z, vLocal.x) / 6.2831853 * 8.0;
-    float rib = 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.05, abs(fract(a) - 0.5) - 0.44));
-    float hoop = mix(0.25, 1.0, smoothstep(0.02, 0.05, h));
-
-    // The crown is gathered, thicker paper: dimmer and warmer.
-    float crown = mix(1.0, 0.55, smoothstep(0.85, 1.0, h));
-
-    // Hotter (yellower) close to the flame, deep amber further away.
-    vec3 col = (vTint * light + vec3(1.0, 0.72, 0.38) * light * light * 0.7) * fibre * rib * hoop * crown * flick;
-    // Seen from inside (through the open bottom) the paper is brighter.
-    col *= gl_FrontFacing ? 3.2 : 5.5;
-    col *= vSeed.y;
-    // Enlarged distant lanterns glow a little stronger (a soft warm halo
-    // through bloom), clearly different from cool pin-point stars.
-    col *= mix(1.0, 1.8, smoothstep(1.0, 3.0, vFar));
-
-    gl_FragColor = vec4(col, 1.0);
-    #include <fog_fragment>
-}
-`;
-
-const flameFragment = /* glsl */ `
-uniform float uTime;
-varying vec2 vSeed;
-#include <fog_pars_fragment>
-${NOISE_GLSL}
-void main() {
-    float flick = 0.75 + 0.25 * vnoise(vec3(uTime * 9.0, vSeed.x * 50.0, 3.0));
-    gl_FragColor = vec4(vec3(9.0, 4.2, 1.3) * flick * vSeed.y, 1.0);
-    #include <fog_fragment>
-}
-`;
-
-const flameVertex = /* glsl */ `
-attribute vec2 aSeed;
-varying vec2 vSeed;
-${MIN_SIZE_GLSL}
-#include <fog_pars_vertex>
-void main() {
-    vSeed = aSeed;
-    vec3 centre;
-    float k = lanternEnlarge(centre);
-    vec3 p = (position + vec3(0.0, ${FLAME_Y.toFixed(2)}, 0.0) - centre) * k + centre;
-    vec4 mvPosition = viewMatrix * modelMatrix * instanceMatrix * vec4(p, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-    #include <fog_vertex>
-}
-`;
+// Lanterns are drawn in one batch per shape (paper shell + flame, two
+// InstancedMeshes each), so 1,500 styled lanterns cost ~10 draw calls.
+// Motion is simulated on the CPU with a cheap buoyancy + wind model.
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -147,6 +16,95 @@ const _s = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();
 
+function styleAttributes(style) {
+    const s = normalizeStyle(style);
+    return {
+        tint: PAPER_BY_ID[s.paper].rgb,
+        flame: FLAME_BY_ID[s.flame].rgb,
+        pattern: PATTERN_BY_ID[s.pattern].index,
+    };
+}
+
+class ShapeBatch {
+    constructor(shape, capacity, radialSegments, shared) {
+        this.shape = shape;
+        this.capacity = capacity;
+        this.count = 0;
+        this.items = new Array(capacity);
+
+        const shellGeo = getShapeGeometry(shape, radialSegments).clone();
+        const flameGeo = getFlameGeometry().clone();
+        this.tint = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+        this.flame = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+        this.seed = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+        for (const a of [this.tint, this.flame, this.seed]) a.setUsage(THREE.DynamicDrawUsage);
+        shellGeo.setAttribute('aTint', this.tint);
+        shellGeo.setAttribute('aFlame', this.flame);
+        shellGeo.setAttribute('aSeed', this.seed);
+        flameGeo.setAttribute('aFlame', this.flame);
+        flameGeo.setAttribute('aSeed', this.seed);
+
+        const { shell, flame } = createLanternMaterials(shape, shared);
+        this.shell = new THREE.InstancedMesh(shellGeo, shell, capacity);
+        this.shell.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.shell.frustumCulled = false;
+        this.shell.count = 0;
+        this.shell.name = `lanterns-${shape}`;
+        this.flames = new THREE.InstancedMesh(flameGeo, flame, capacity);
+        this.flames.instanceMatrix = this.shell.instanceMatrix; // share transforms
+        this.flames.frustumCulled = false;
+        this.flames.count = 0;
+    }
+
+    add(item, attrs, brightness) {
+        const slot = this.count++;
+        this.items[slot] = item;
+        item.batch = this;
+        item.slot = slot;
+        this.tint.setXYZ(slot, ...attrs.tint);
+        this.flame.setXYZ(slot, ...attrs.flame);
+        this.seed.setXYZ(slot, Math.random(), brightness, attrs.pattern);
+        this.markDirty();
+    }
+
+    remove(item) {
+        const slot = item.slot;
+        const last = this.count - 1;
+        if (slot !== last) {
+            const moved = this.items[last];
+            for (const a of [this.tint, this.flame, this.seed]) {
+                a.setXYZ(slot, a.getX(last), a.getY(last), a.getZ(last));
+            }
+            this.items[slot] = moved;
+            moved.slot = slot;
+        }
+        this.items[last] = undefined;
+        this.count = last;
+        item.batch = null;
+        this.markDirty();
+    }
+
+    markDirty() {
+        this.tint.needsUpdate = this.flame.needsUpdate = this.seed.needsUpdate = true;
+        this.shell.count = this.flames.count = this.count;
+    }
+
+    clear() {
+        this.items.fill(undefined);
+        this.count = 0;
+        this.shell.count = this.flames.count = 0;
+    }
+
+    dispose() {
+        this.shell.geometry.dispose();
+        this.flames.geometry.dispose();
+        this.shell.material.dispose();
+        this.flames.material.dispose();
+        this.shell.dispose();
+        this.flames.dispose();
+    }
+}
+
 export class LanternSystem {
     constructor(capacity, { radialSegments = 24 } = {}) {
         this.capacity = capacity;
@@ -154,96 +112,62 @@ export class LanternSystem {
         this.next = 0; // ring-buffer cursor once full
         this.items = new Array(capacity);
         this.time = 0;
+        this.radialSegments = radialSegments;
 
-        this.uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-            uTime: { value: 0 },
-            uPixelAngle: { value: 0.001 },
-            uMinPx: { value: 3.5 },
-        }]);
-
-        const shellGeo = lanternGeometry(radialSegments);
-        this.tint = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-        this.seed = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
-        this.tint.setUsage(THREE.DynamicDrawUsage);
-        this.seed.setUsage(THREE.DynamicDrawUsage);
-        shellGeo.setAttribute('aTint', this.tint);
-        shellGeo.setAttribute('aSeed', this.seed);
-
-        const shellMat = new THREE.ShaderMaterial({
-            vertexShader: lanternVertex,
-            fragmentShader: lanternFragment,
-            uniforms: this.uniforms,
-            side: THREE.DoubleSide,
-            fog: true,
-        });
-        this.shell = new THREE.InstancedMesh(shellGeo, shellMat, capacity);
-        this.shell.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        this.shell.frustumCulled = false;
-        this.shell.count = 0;
-        this.shell.name = 'lanterns';
-
-        const flameGeo = new THREE.SphereGeometry(0.06, 8, 6);
-        flameGeo.scale(1, 1.6, 1);
-        flameGeo.setAttribute('aSeed', this.seed);
-        const flameMat = new THREE.ShaderMaterial({
-            vertexShader: flameVertex,
-            fragmentShader: flameFragment,
-            uniforms: this.uniforms,
-            fog: true,
-        });
-        this.flames = new THREE.InstancedMesh(flameGeo, flameMat, capacity);
-        this.flames.instanceMatrix = this.shell.instanceMatrix; // share transforms
-        this.flames.frustumCulled = false;
-        this.flames.count = 0;
-
+        this.shared = createSharedUniforms();
+        this.uniforms = this.shared;
         this.group = new THREE.Group();
-        this.group.add(this.shell, this.flames);
+        this.batches = {};
+        for (const { id } of SHAPES) {
+            const b = new ShapeBatch(id, capacity, radialSegments, this.shared);
+            this.batches[id] = b;
+            this.group.add(b.shell, b.flames);
+        }
     }
 
     /**
-     * Add a lantern. Returns its index.
-     * @param {object} wish  { message, author, createdAt }
-     * @param {object} opts  { position: Vector3, fadeIn: seconds, own: bool }
+     * Add a lantern. Returns its item.
+     * @param {object} wish  { message, author, createdAt, style }
+     * @param {object} opts  { position, fadeIn, own, scale, yaw, style }
      */
-    add(wish, { position, fadeIn = 3, own = false } = {}) {
+    add(wish, { position, fadeIn = 3, own = false, scale, yaw, style } = {}) {
         let i;
         if (this.count < this.capacity) {
             i = this.count++;
         } else {
             i = this.next;
             this.next = (this.next + 1) % this.capacity;
+            const old = this.items[i];
+            if (old?.batch) old.batch.remove(old);
         }
-        const r = Math.random();
+        const s = style ? normalizeStyle(style) : styleForWish(wish);
         const item = {
             wish,
             own,
+            style: s,
             pos: position.clone(),
             vel: new THREE.Vector3(0, 0, 0),
             rise: 0.35 + Math.random() * 0.45,      // terminal rise speed m/s
             phase: Math.random() * Math.PI * 2,
             spin: (Math.random() - 0.5) * 0.25,     // slow yaw rad/s
-            yaw: Math.random() * Math.PI * 2,
+            yaw: yaw ?? Math.random() * Math.PI * 2,
             age: 0,
             fadeIn,
-            scale: 0.9 + Math.random() * 0.25,
+            scale: scale ?? 0.9 + Math.random() * 0.25,
+            batch: null,
+            slot: -1,
         };
         this.items[i] = item;
-
-        const tint = PAPER_TINTS[Math.floor(r * PAPER_TINTS.length)];
-        this.tint.setXYZ(i, tint[0], tint[1], tint[2]);
-        this.seed.setXY(i, Math.random(), own ? 1.5 : 0.85 + Math.random() * 0.3);
-        this.tint.needsUpdate = true;
-        this.seed.needsUpdate = true;
-
-        this.shell.count = this.flames.count = this.count;
-        return i;
+        const brightness = own ? 1.5 : 0.85 + Math.random() * 0.3;
+        this.batches[s.shape].add(item, styleAttributes(s), brightness);
+        return item;
     }
 
     clear() {
         this.count = 0;
         this.next = 0;
         this.items.fill(undefined);
-        this.shell.count = this.flames.count = 0;
+        Object.values(this.batches).forEach(b => b.clear());
     }
 
     /** Where a recycled lantern re-enters the sky. */
@@ -258,13 +182,12 @@ export class LanternSystem {
 
     /** Call when the camera FOV or viewport height changes. */
     setViewport(camera, heightPx) {
-        this.uniforms.uPixelAngle.value = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.max(1, heightPx);
+        this.shared.uPixelAngle.value = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.max(1, heightPx);
     }
 
     update(dt, time, viewer) {
         this.time = time;
-        this.uniforms.uTime.value = time;
-        const arr = this.shell.instanceMatrix.array;
+        this.shared.uTime.value = time;
 
         for (let i = 0; i < this.count; i++) {
             const it = this.items[i];
@@ -302,9 +225,11 @@ export class LanternSystem {
             const s = it.scale * (grow * grow * (3 - 2 * grow));
             _s.set(s, s, s);
             _m.compose(p, _q, _s);
-            _m.toArray(arr, i * 16);
+            _m.toArray(it.batch.shell.instanceMatrix.array, it.slot * 16);
         }
-        this.shell.instanceMatrix.needsUpdate = true;
+        for (const b of Object.values(this.batches)) {
+            if (b.count) b.shell.instanceMatrix.needsUpdate = true;
+        }
     }
 
     /**
@@ -314,6 +239,7 @@ export class LanternSystem {
     pick(clientX, clientY, camera, width, height) {
         let best = -1;
         let bestScore = Infinity;
+        const focal = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
         for (let i = 0; i < this.count; i++) {
             const it = this.items[i];
             _p.copy(it.pos);
@@ -324,7 +250,7 @@ export class LanternSystem {
             const sy = (-_v.y * 0.5 + 0.5) * height;
             const dpx = Math.hypot(sx - clientX, sy - clientY);
             const distance = camera.position.distanceTo(_p);
-            const radiusPx = Math.max(16, (0.7 * it.scale / distance) * (height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2))));
+            const radiusPx = Math.max(16, (0.7 * it.scale / distance) * focal);
             if (dpx > radiusPx) continue;
             const score = dpx / radiusPx + distance * 0.002;
             if (score < bestScore) { bestScore = score; best = i; }
@@ -332,7 +258,7 @@ export class LanternSystem {
         return best >= 0 ? this.items[best] : null;
     }
 
-    /** Indices of the n lanterns nearest the camera (within maxDist). */
+    /** The n lanterns nearest the camera (within maxDist). */
     nearest(cameraPos, n, maxDist) {
         const out = [];
         const max2 = maxDist * maxDist;
@@ -351,12 +277,145 @@ export class LanternSystem {
     }
 
     dispose() {
-        this.shell.geometry.dispose();
-        this.shell.material.dispose();
-        this.flames.geometry.dispose();
-        this.flames.material.dispose();
-        this.shell.dispose();
-        this.flames.dispose();
+        Object.values(this.batches).forEach(b => b.dispose());
+        disposeGeometryCache();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The lantern you are making: stands on the pier, unlit, and updates live as
+// you change its style. Drawn as a 1-instance mesh with the same shader.
+// ---------------------------------------------------------------------------
+function nameTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.NoColorSpace;
+    return { canvas, tex };
+}
+
+export class HeroLantern {
+    constructor(shared, radialSegments) {
+        this.shared = shared;
+        this.radialSegments = radialSegments;
+        this.group = new THREE.Group();
+        this.group.visible = false;
+        this.shape = null;
+        this.mesh = null;
+        this.flameMesh = null;
+        this.lit = 0;
+        this.yaw = 0;
+        this.scale = 0.8;
+        this.swell = 0;
+        this.name = '';
+        this.style = normalizeStyle(null);
+        const { canvas, tex } = nameTexture();
+        this.nameCanvas = canvas;
+        this.nameTex = tex;
+    }
+
+    build(shape) {
+        if (this.mesh) {
+            this.group.remove(this.mesh, this.flameMesh);
+            this.mesh.geometry.dispose();
+            this.flameMesh.geometry.dispose();
+            this.mesh.material.dispose();
+            this.flameMesh.material.dispose();
+        }
+        const shellGeo = getShapeGeometry(shape, this.radialSegments).clone();
+        const flameGeo = getFlameGeometry().clone();
+        this.tint = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
+        this.flameAttr = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
+        this.seed = new THREE.InstancedBufferAttribute(new Float32Array([0.37, 1.5, 0]), 3);
+        shellGeo.setAttribute('aTint', this.tint);
+        shellGeo.setAttribute('aFlame', this.flameAttr);
+        shellGeo.setAttribute('aSeed', this.seed);
+        flameGeo.setAttribute('aFlame', this.flameAttr);
+        flameGeo.setAttribute('aSeed', this.seed);
+        const { shell, flame, uniforms } = createLanternMaterials(shape, this.shared, { hero: true });
+        this.uniforms = uniforms;
+        uniforms.uNameMap.value = this.nameTex;
+        uniforms.uAmbient.value.setRGB(0.16, 0.11, 0.08);
+        this.mesh = new THREE.InstancedMesh(shellGeo, shell, 1);
+        this.flameMesh = new THREE.InstancedMesh(flameGeo, flame, 1);
+        this.flameMesh.instanceMatrix = this.mesh.instanceMatrix;
+        this.mesh.frustumCulled = this.flameMesh.frustumCulled = false;
+        this.group.add(this.mesh, this.flameMesh);
+        this.shape = shape;
+    }
+
+    setStyle(style, name) {
+        const s = normalizeStyle(style);
+        if (s.shape !== this.shape) this.build(s.shape);
+        this.style = s;
+        const a = styleAttributes(s);
+        this.tint.setXYZ(0, ...a.tint);
+        this.flameAttr.setXYZ(0, ...a.flame);
+        this.seed.setZ(0, a.pattern);
+        this.tint.needsUpdate = this.flameAttr.needsUpdate = this.seed.needsUpdate = true;
+        this.setName(name);
+        this.applyUniforms();
+    }
+
+    setName(name) {
+        name = (name || '').trim().slice(0, 24);
+        if (name === this.name && this.uniforms.uHasName.value === (name ? 1 : 0)) return;
+        this.name = name;
+        const ctx = this.nameCanvas.getContext('2d');
+        ctx.clearRect(0, 0, 512, 256);
+        if (name) {
+            let size = 120;
+            ctx.font = `${size}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
+            while (ctx.measureText(name).width > 470 && size > 40) {
+                size -= 6;
+                ctx.font = `${size}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
+            }
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(0,0,0,0.9)';
+            ctx.fillText(name, 256, 128);
+        }
+        this.nameTex.needsUpdate = true;
+        this.applyUniforms();
+    }
+
+    applyUniforms() {
+        if (!this.uniforms) return;
+        this.uniforms.uHasName.value = this.name ? 1 : 0;
+        this.uniforms.uLit.value = this.lit;
+    }
+
+    /** Write the instance transform (local to group). */
+    update(time) {
+        if (!this.mesh) return;
+        const sway = 0.02 * Math.sin(time * 0.9);
+        _e.set(sway, this.yaw, 0.015 * Math.cos(time * 0.7));
+        _q.setFromEuler(_e);
+        const s = this.scale * (1 + 0.04 * this.swell);
+        _s.set(s, s, s);
+        _m.compose(_p.set(0, 0, 0), _q, _s);
+        this.mesh.setMatrixAt(0, _m);
+        this.mesh.instanceMatrix.needsUpdate = true;
+        this.uniforms.uLit.value = this.lit;
+    }
+
+    get heightWorld() {
+        return LANTERN_HEIGHT * this.scale;
+    }
+
+    get flameY() {
+        return (SHAPE_DEFS[this.shape] || SHAPE_DEFS.classic).flameY * this.scale;
+    }
+
+    dispose() {
+        if (this.mesh) {
+            this.mesh.geometry.dispose();
+            this.flameMesh.geometry.dispose();
+            this.mesh.material.dispose();
+            this.flameMesh.material.dispose();
+        }
+        this.nameTex.dispose();
     }
 }
 

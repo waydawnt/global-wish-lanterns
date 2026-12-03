@@ -14,6 +14,13 @@ const wishSchema = new mongoose.Schema({
         maxLength: 40,
         trim: true 
     },
+    // Lantern look chosen by the sender (validated against lib/styles.js).
+    style: {
+        shape: { type: String, default: 'classic' },
+        paper: { type: String, default: 'amber' },
+        pattern: { type: String, default: 'none' },
+        flame: { type: String, default: 'warm' },
+    },
     x: { type: Number, required: true },
     y: { type: Number, required: true },
     z: { type: Number, required: true },

@@ -96,54 +96,8 @@ body {
 }
 
 /* =========================================
-   4. THE WISH FORM (Bottom of screen)
+   4. RELEASE BUTTON (used by the lantern maker)
    ========================================= */
-.wish-form {
-  pointer-events: auto; /* ...but re-enable clicks for the form itself */
-  display: flex;
-  gap: 12px;
-  background: rgba(20, 20, 20, 0.6);
-  padding: 15px 20px;
-  border-radius: 50px;
-  backdrop-filter: blur(8px); /* Frosted glass effect */
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 170, 0, 0.2);
-  max-width: 700px;
-  width: 95%;
-  margin: 0 auto 3vh auto;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-}
-
-.input-author, .input-message {
-  padding: 12px 20px;
-  border-radius: 25px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(0, 0, 0, 0.5);
-  color: #ffffff;
-  font-size: 1rem;
-  outline: none;
-  transition: all 0.3s ease;
-}
-
-.input-author::placeholder, .input-message::placeholder {
-  color: rgba(255, 255, 255, 0.5);
-}
-
-.input-author:focus, .input-message:focus {
-  border-color: #ffaa00;
-  box-shadow: 0 0 15px rgba(255, 170, 0, 0.4);
-  background: rgba(0, 0, 0, 0.8);
-}
-
-.input-author {
-  width: 30%;
-}
-
-.input-message {
-  width: 50%;
-  flex-grow: 1;
-}
-
 .submit-btn {
   padding: 12px 25px;
   border-radius: 25px;
@@ -229,18 +183,6 @@ body {
    6. MOBILE RESPONSIVENESS
    ========================================= */
 @media (max-width: 768px) {
-  .wish-form {
-      flex-direction: column;
-      border-radius: 20px;
-      padding: 20px;
-      gap: 15px;
-  }
-  
-  .input-author, .input-message, .submit-btn {
-      width: 100%;
-      text-align: center;
-  }
-
   .lantern-count {
       font-size: 1.4rem;
   }
@@ -396,4 +338,168 @@ body {
   width: 100%;
   margin-top: 6px;
   accent-color: #ffaa00;
+}
+
+/* ---------------- Lantern maker ---------------- */
+.make-wish-btn {
+  pointer-events: auto;
+  align-self: center;
+  margin-bottom: 36px;
+  padding: 14px 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 190, 110, 0.55);
+  background: rgba(20, 14, 8, 0.55);
+  backdrop-filter: blur(8px);
+  color: #ffd9a0;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 0 24px rgba(255, 150, 60, 0.25);
+  transition: transform 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.make-wish-btn:hover {
+  transform: translateY(-2px);
+  background: rgba(40, 24, 10, 0.7);
+  box-shadow: 0 0 34px rgba(255, 160, 70, 0.45);
+}
+
+.maker-panel {
+  position: fixed;
+  top: 50%;
+  right: 24px;
+  transform: translateY(-50%);
+  width: 340px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 18px 16px;
+  border-radius: 18px;
+  background: rgba(10, 10, 18, 0.72);
+  border: 1px solid rgba(255, 200, 140, 0.18);
+  backdrop-filter: blur(14px);
+  color: #f3e6d2;
+  animation: maker-in 0.45s ease both;
+}
+@keyframes maker-in {
+  from { opacity: 0; transform: translate(24px, -50%); }
+  to { opacity: 1; transform: translate(0, -50%); }
+}
+.maker-panel > * { flex-shrink: 0; }
+.maker-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.15rem;
+  color: #ffcf8a;
+}
+.maker-close {
+  background: none;
+  border: none;
+  color: #c9b8a0;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.maker-message,
+.maker-author {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font: inherit;
+  font-size: 0.95rem;
+  resize: none;
+}
+.maker-message:focus,
+.maker-author:focus { outline: 1px solid rgba(255, 180, 90, 0.6); }
+.maker-row { display: flex; flex-direction: column; gap: 6px; }
+.maker-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #a89a88;
+}
+.maker-swatches, .maker-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: radial-gradient(circle at 35% 30%, #fff8 0, transparent 45%), var(--swatch);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--swatch) 50%, transparent);
+  cursor: pointer;
+  padding: 0;
+}
+.swatch.selected { border-color: #fff; box-shadow: 0 0 14px var(--swatch); }
+.chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e6d9c6;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.chip.selected { border-color: #ffb862; background: rgba(255, 170, 80, 0.18); color: #fff; }
+.chip-icon { margin-right: 5px; }
+.maker-hint { font-size: 0.75rem; color: #8f8576; text-align: center; }
+.maker-error { font-size: 0.85rem; color: #ffb3a0; text-align: center; }
+.maker-actions {
+  display: flex;
+  gap: 10px;
+  position: sticky;
+  bottom: -16px;
+  margin: 0 -18px -16px;
+  padding: 12px 18px 16px;
+  background: linear-gradient(transparent, rgba(10, 10, 18, 0.95) 30%);
+}
+.maker-random {
+  flex: 0 0 48px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+.maker-release { flex: 1; }
+
+.toast {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: rgba(10, 10, 18, 0.85);
+  border: 1px solid rgba(255, 200, 140, 0.25);
+  color: #f3e6d2;
+  font-size: 0.9rem;
+  max-width: 90vw;
+  text-align: center;
+}
+
+/* Phones / portrait: bottom sheet so the lantern stays visible above it. */
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .maker-panel {
+    top: auto;
+    bottom: 0;
+    right: 0;
+    left: 0;
+    width: auto;
+    max-height: 52vh;
+    transform: none;
+    border-radius: 18px 18px 0 0;
+    animation: maker-up 0.45s ease both;
+  }
+  @keyframes maker-up {
+    from { opacity: 0; transform: translateY(30px); }
+    to { opacity: 1; transform: none; }
+  }
 }

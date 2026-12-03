@@ -75,6 +75,7 @@ io.on('connection', async (socket) => {
                 return;
             }
             let { message, author } = result;
+            const { style, nonce } = result;
 
             // --- SPAM SHIELD 2: Rate Limiting ---
             const now = Date.now();
@@ -88,17 +89,19 @@ io.on('connection', async (socket) => {
             // --- SPAM SHIELD 3: Profanity Filter ---
             if (filter.check(message)) {
                 message = "I wish for peace, love, and happiness for everyone. 🌸";
-                socket.emit('wish_rejected', "Let's keep the sky peaceful! We changed your words to a positive wish.");
+                // Not a rejection: the (rewritten) wish is still released.
+                socket.emit('wish_notice', "Let's keep the sky peaceful! We changed your words to a positive wish.");
             }
             if (filter.check(author)) {
                 author = "Anonymous";
             }
 
-            const newWish = new Wish({ message, author, x: 0, y: 0, z: 0 });
+            const newWish = new Wish({ message, author, style, x: 0, y: 0, z: 0 });
             const savedWish = await newWish.save();
 
-            // Broadcast it to EVERYONE currently on the website
-            io.emit('new_wish', savedWish);
+            // Broadcast it to EVERYONE currently on the website (the nonce
+            // lets the sender recognise its own lantern).
+            io.emit('new_wish', nonce ? { ...savedWish.toObject(), nonce } : savedWish);
 
             console.log(`🏮 New wish saved and broadcasted: "${savedWish.message}"`);
         } catch (err) {

@@ -1,11 +1,12 @@
 const crypto = require('crypto');
+const { sanitizeStyle } = require('./styles');
 
 const MESSAGE_MIN = 5;
 const MESSAGE_MAX = 300;
 const AUTHOR_MAX = 40;
 
 // Validates and normalises an incoming wish payload.
-// Returns { ok: true, message, author } or { ok: false, error }.
+// Returns { ok: true, message, author, style, nonce } or { ok: false, error }.
 function validateWish(data) {
     if (!data || typeof data !== 'object') {
         return { ok: false, error: 'Invalid wish.' };
@@ -23,7 +24,10 @@ function validateWish(data) {
     if (author.length > AUTHOR_MAX) author = author.slice(0, AUTHOR_MAX);
     if (!author) author = 'Anonymous';
 
-    return { ok: true, message, author };
+    // Random id from the sender, echoed back so it can recognise its own lantern.
+    const nonce = typeof data.nonce === 'string' && /^[a-z0-9]{6,24}$/i.test(data.nonce) ? data.nonce : undefined;
+
+    return { ok: true, message, author, style: sanitizeStyle(data.style), nonce };
 }
 
 // Render (and most proxies) append to X-Forwarded-For, so the first entry is the

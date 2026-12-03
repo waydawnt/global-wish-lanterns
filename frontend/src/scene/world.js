@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { createSky, HORIZON_COLOR } from './sky.js';
 import { createWater } from './water.js';
 import { createHills } from './hills.js';
-import { LanternSystem } from './lanterns.js';
+import { LanternSystem, HeroLantern } from './lanterns.js';
 import { LabelPool } from './labels.js';
 import { createFireflies } from './fireflies.js';
 import { playPlip } from '../ambience.js';
@@ -19,6 +19,9 @@ import { createVegetation } from './vegetation.js';
 
 const EYE = new THREE.Vector3(0, 2.0, 7);   // standing on the pier, 1.6 m above the deck
 const RIPPLE_CENTER = new THREE.Vector2(0, -12); // open water beyond the pier end
+const HERO_SPOT = new THREE.Vector3(0, 0.42, -2.3); // on the deck near the pier end
+
+const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 
 // Film grain + vignette, applied after tone mapping.
 const FilmShader = {
@@ -85,10 +88,24 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     let cameraMode = null;
+    // Lantern composer state (see enterComposer below).
+    const maker = {
+        active: false,
+        releasing: false,
+        pending: null,     // released item waiting for the server's copy
+        saved: { pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 60 },
+        look: new THREE.Vector3(),
+        anim: null,        // per-frame function(dt) -> false when finished
+        deferredMode: null, // camera mode chosen while composing
+    };
     let lanterns = null;
 
     function setCameraMode(mode) {
         if (mode === cameraMode) return;
+        if (maker.active) {
+            maker.deferredMode = mode; // applied when the composer closes
+            return;
+        }
         cameraMode = mode;
         if (mode === 'free') {
             camera.fov = 60;
@@ -154,8 +171,19 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     const water = createWater(renderer, tier, RIPPLE_CENTER);
     scene.add(water.mesh);
 
-    lanterns = new LanternSystem(tier.maxLanterns, { radialSegments: tier.name === 'low' ? 12 : 24 });
+    const radialSegments = tier.name === 'low' ? 12 : 24;
+    lanterns = new LanternSystem(tier.maxLanterns, { radialSegments });
     scene.add(lanterns.group);
+
+    // The lantern you are making, standing on the pier, and the warm light
+    // it casts once lit (always in the scene, so lighting it never forces a
+    // shader recompile).
+    const hero = new HeroLantern(lanterns.shared, 32); // one mesh: always smooth
+    hero.group.position.copy(HERO_SPOT);
+    scene.add(hero.group);
+    const heroLight = new THREE.PointLight(0xffa155, 0, 7, 2);
+    heroLight.position.copy(HERO_SPOT);
+    scene.add(heroLight);
 
     const labels = new LabelPool(tier.labels);
     scene.add(labels.group);
@@ -195,8 +223,19 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     const hit = new THREE.Vector3();
     let downX = 0, downY = 0;
 
-    const onPointerDown = (e) => { downX = e.clientX; downY = e.clientY; };
+    let dragging = false, lastX = 0;
+    const onPointerDown = (e) => {
+        downX = lastX = e.clientX; downY = e.clientY;
+        dragging = maker.active && !maker.releasing;
+    };
+    const onPointerMove = (e) => {
+        if (!dragging) return;
+        hero.yaw += (e.clientX - lastX) * 0.012;
+        lastX = e.clientX;
+    };
     const onPointerUp = (e) => {
+        dragging = false;
+        if (maker.active) return;
         if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // it was a drag
         const rect = renderer.domElement.getBoundingClientRect();
         const x = e.clientX - rect.left;
@@ -216,11 +255,18 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
 
     // --- Wishes --------------------------------------------------------------
     const scheduled = []; // [timeLeft, fn]
 
     function addWish(wish, { live = false, own = false } = {}) {
+        if (own && maker.pending) {
+            // The lantern already left the pier: give it the saved wish.
+            maker.pending.wish = wish;
+            maker.pending = null;
+            return;
+        }
         if (own) {
             // Released from the water just in front of the viewer.
             const fwd = new THREE.Vector3();
@@ -232,7 +278,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
             // always over open water, never on the pier or the shore
             if (pos.z > -4.5 || cameraMode === 'free') pos.set(THREE.MathUtils.clamp(fwd.x * 2, -0.8, 0.8), 0, -6.5);
             pos.y = 0.02;
-            lanterns.add(wish, { position: pos, fadeIn: 0.6, own: true });
+            lanterns.add(wish, { position: pos, fadeIn: 0.6, own: true, style: wish.style });
             water.ripples.addDrop(pos.x, pos.z, 0.5, 0.12);
             playPlip(1);
             // A few drips as it lifts off.
@@ -259,6 +305,164 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         list.slice(-tier.maxLanterns).forEach(w => addWish(w));
     }
 
+    // --- Lantern composer ------------------------------------------------------
+    // enterComposer: camera glides to the pier, an unlit lantern waits there.
+    // releaseComposer: it is lit, swells, lifts off, and the camera follows it.
+
+    function composerPose() {
+        const wide = width() / height() > 1.05;
+        const look = HERO_SPOT.clone().add(new THREE.Vector3(0, 0.55, 0));
+        const pos = new THREE.Vector3(0.35, 1.45, HERO_SPOT.z + 3.6);
+        if (wide) look.x += 0.75;          // side panel on the right
+        else { look.y -= 0.75; pos.y += 0.2; pos.z += 0.8; } // bottom sheet
+        return { pos, look, fov: wide ? 50 : 58 };
+    }
+
+    function currentLook(out) {
+        camera.getWorldDirection(out);
+        return out.multiplyScalar(4).add(camera.position);
+    }
+
+    function tweenCamera(toPos, toLook, toFov, duration, onDone) {
+        const fromPos = camera.position.clone();
+        const fromLook = maker.look.clone();
+        const fromFov = camera.fov;
+        let t = 0;
+        maker.anim = (dt) => {
+            t += dt / duration;
+            const k = smooth(t);
+            camera.position.lerpVectors(fromPos, toPos, k);
+            maker.look.lerpVectors(fromLook, toLook, k);
+            camera.fov = THREE.MathUtils.lerp(fromFov, toFov, k);
+            camera.updateProjectionMatrix();
+            camera.lookAt(maker.look);
+            if (t >= 1) { onDone?.(); return false; }
+            return true;
+        };
+    }
+
+    function restoreControls() {
+        camera.position.copy(maker.saved.pos);
+        controls.target.copy(maker.saved.target);
+        camera.fov = maker.saved.fov;
+        camera.updateProjectionMatrix();
+        controls.enabled = true;
+        controls.update();
+        updateViewportUniforms();
+        maker.active = maker.releasing = false;
+        maker.anim = null;
+        if (maker.deferredMode) {
+            const m = maker.deferredMode;
+            maker.deferredMode = null;
+            setCameraMode(m);
+        }
+    }
+
+    function enterComposer(style, name) {
+        if (maker.active) { hero.setStyle(style, name); return; }
+        maker.active = true;
+        maker.saved.pos.copy(camera.position);
+        maker.saved.target.copy(controls.target);
+        maker.saved.fov = camera.fov;
+        currentLook(maker.look);
+        controls.enabled = false;
+
+        hero.lit = 0;
+        hero.swell = 0;
+        hero.yaw = 0;
+        hero.setStyle(style, name);
+        hero.group.position.copy(HERO_SPOT);
+        hero.group.visible = true;
+        heroLight.intensity = 0;
+        heroLight.position.copy(HERO_SPOT).y += hero.flameY;
+
+        const pose = composerPose();
+        tweenCamera(pose.pos, pose.look, pose.fov, 1.6, () => { maker.anim = null; });
+    }
+
+    function updateComposer(style, name) {
+        if (maker.active && !maker.releasing) hero.setStyle(style, name);
+    }
+
+    function cancelComposer() {
+        if (!maker.active || maker.releasing) return;
+        currentLook(maker.look);
+        const back = maker.saved.target.clone();
+        if (back.distanceTo(maker.saved.pos) < 1) {
+            // shore mode keeps the target 1 cm ahead: look along that line
+            back.sub(maker.saved.pos).normalize().multiplyScalar(4).add(maker.saved.pos);
+        }
+        tweenCamera(maker.saved.pos, back, maker.saved.fov, 1.2, () => {
+            hero.group.visible = false;
+            restoreControls();
+        });
+    }
+
+    function releaseComposer(wish) {
+        if (!maker.active || maker.releasing) return;
+        maker.releasing = true;
+        const style = hero.style;
+        const followFrom = new THREE.Vector3();
+        const back = maker.saved.target.clone();
+        if (back.distanceTo(maker.saved.pos) < 1) {
+            back.sub(maker.saved.pos).normalize().multiplyScalar(4).add(maker.saved.pos);
+        }
+        let t = 0;
+        let item = null;
+        let camStart = null;
+        playPlip(0.25); // the match
+        maker.anim = (dt) => {
+            t += dt;
+            // 0–1.5 s: the candle catches and the paper glows from inside.
+            const flare = Math.exp(-Math.pow((t - 0.2) / 0.12, 2));
+            hero.lit = smooth((t - 0.25) / 1.2);
+            // 1–2 s: the warm air fills the paper.
+            hero.swell = smooth((t - 1.0) / 1.0);
+            if (!item) {
+                heroLight.intensity = 1.5 * flare + 3.2 * hero.lit * (0.9 + 0.1 * Math.sin(t * 19));
+            }
+            // 2.2 s: hand over to the sky simulation.
+            if (!item && t >= 2.2) {
+                const pos = HERO_SPOT.clone();
+                item = lanterns.add(wish, {
+                    position: pos, fadeIn: 0.001, own: true, style,
+                    scale: hero.scale * (1 + 0.04 * hero.swell), yaw: hero.yaw,
+                });
+                item.age = 1.2;
+                item.spin *= 0.5;
+                maker.pending = item;
+                hero.group.visible = false;
+                camStart = { pos: camera.position.clone(), look: maker.look.clone(), fov: camera.fov };
+                followFrom.copy(maker.look);
+            }
+            if (item) {
+                // The light rises with it and fades as it climbs away.
+                const ft = t - 2.2;
+                heroLight.position.copy(item.pos).y += hero.flameY;
+                heroLight.intensity = 3.2 * Math.max(0, 1 - ft / 7);
+                // 2.2–9 s: follow it up while drifting back to your spot.
+                const k = smooth(ft / 6.5);
+                camera.position.lerpVectors(camStart.pos, maker.saved.pos, k);
+                camera.fov = THREE.MathUtils.lerp(camStart.fov, maker.saved.fov, k);
+                const target = _tmp.copy(item.pos);
+                target.y += 0.5;
+                followFrom.lerp(target, Math.min(1, dt * 2.5));
+                // 9–11 s: return the gaze to where you were looking.
+                const r = smooth((ft - 7) / 2);
+                maker.look.lerpVectors(followFrom, back, r);
+                camera.updateProjectionMatrix();
+                camera.lookAt(maker.look);
+                if (ft >= 9) {
+                    heroLight.intensity = 0;
+                    restoreControls();
+                    return false;
+                }
+            }
+            return true;
+        };
+    }
+    const _tmp = new THREE.Vector3();
+
     // --- Loop ----------------------------------------------------------------
     const timer = new THREE.Timer();
     timer.connect(document); // ignores time spent in a hidden tab
@@ -281,8 +485,13 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         const dt = Math.min(timer.getDelta(), 0.1);
         elapsed += dt;
 
-        controls.update();
-        if (cameraMode === 'free' && camera.position.y < 0.6) camera.position.y = 0.6;
+        if (maker.anim) {
+            if (maker.anim(dt) === false && !maker.active) maker.anim = null;
+        } else if (!maker.active) {
+            controls.update();
+            if (cameraMode === 'free' && camera.position.y < 0.6) camera.position.y = 0.6;
+        }
+        if (hero.group.visible) hero.update(elapsed);
 
         // Something small touches the water now and then (insects, fish).
         nextAmbientDrop -= dt;
@@ -334,7 +543,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     frame();
 
     // Debug handle for development only (stripped from production builds).
-    if (import.meta.env.DEV) window.__gwl = { renderer, scene, camera, water, lanterns, controls, addWish };
+    if (import.meta.env.DEV) window.__gwl = { renderer, scene, camera, water, lanterns, hero, controls, addWish, enterComposer, releaseComposer, cancelComposer };
 
     // --- Resize & cleanup ----------------------------------------------------
     const onResize = () => {
@@ -354,11 +563,13 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         renderer.domElement.removeEventListener('wheel', onWheel);
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        renderer.domElement.removeEventListener('pointermove', onPointerMove);
         controls.dispose();
         sky.dispose();
         hills.dispose();
         water.dispose();
         lanterns.dispose();
+        hero.dispose();
         labels.dispose();
         fireflies.dispose();
         terrain.dispose();
@@ -372,5 +583,5 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         renderer.domElement.remove();
     }
 
-    return { addWish, resetWishes, setCameraMode, dispose };
+    return { addWish, resetWishes, setCameraMode, enterComposer, updateComposer, cancelComposer, releaseComposer, dispose };
 }

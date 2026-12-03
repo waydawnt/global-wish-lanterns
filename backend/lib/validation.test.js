@@ -37,3 +37,17 @@ test('passwordMatches', () => {
     assert.strictEqual(passwordMatches('x', undefined), false);
     assert.strictEqual(passwordMatches(undefined, 'secret'), false);
 });
+
+test('style is sanitised to allowed values', () => {
+    const ok = validateWish({ message: 'hello world', style: { shape: 'star', paper: 'jade', pattern: 'waves', flame: 'violet' } });
+    assert.deepStrictEqual(ok.style, { shape: 'star', paper: 'jade', pattern: 'waves', flame: 'violet' });
+    const bad = validateWish({ message: 'hello world', style: { shape: '<script>', paper: 42, extra: 'x' } });
+    assert.deepStrictEqual(bad.style, { shape: 'classic', paper: 'amber', pattern: 'none', flame: 'warm' });
+    assert.strictEqual(validateWish({ message: 'hello world' }).style.shape, 'classic');
+});
+
+test('nonce must be a short alphanumeric id', () => {
+    assert.strictEqual(validateWish({ message: 'hello world', nonce: 'abc123xyz' }).nonce, 'abc123xyz');
+    assert.strictEqual(validateWish({ message: 'hello world', nonce: '<x>' }).nonce, undefined);
+    assert.strictEqual(validateWish({ message: 'hello world', nonce: 'a'.repeat(40) }).nonce, undefined);
+});

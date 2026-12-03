@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { HashRouter as Router, Routes, Route } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { API_URL } from './config';
 import { attachSocket, markSent } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
 import { initAmbience, getSoundSettings, updateSoundSettings } from './ambience';
+import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
+import LanternMaker from './components/LanternMaker';
 import './App.css';
 
 // The 3D engine and the admin page load as separate chunks, so the loading
@@ -24,6 +26,16 @@ function formatWish(wish) {
 }
 
 const CAMERA_KEY = 'gwl-camera';
+const STYLE_KEY = 'gwl-style';
+const COOLDOWN_MS = 30 * 1000; // matches the server
+
+function getSavedStyle() {
+    try { return normalizeStyle(JSON.parse(localStorage.getItem(STYLE_KEY))); } catch { return { ...DEFAULT_STYLE }; }
+}
+
+function makeNonce() {
+    return Math.random().toString(36).slice(2, 12).padEnd(8, '0');
+}
 
 function getCameraPreference() {
     try { return localStorage.getItem(CAMERA_KEY) === 'free' ? 'free' : 'shore'; } catch { return 'shore'; }
@@ -100,32 +112,85 @@ function MainWorld() {
     const [stats, setStats] = useState(null);
     const [cameraMode, setCameraMode] = useState(getCameraPreference);
     const [sound, setSound] = useState(getSoundSettings);
+    const [making, setMaking] = useState(false);
+    const [style, setStyle] = useState(getSavedStyle);
+    const [makerError, setMakerError] = useState('');
+    const [toast, setToast] = useState('');
+    const worldApi = useRef(null);
+    const lastRelease = useRef(0);
+    const toastTimer = useRef(0);
+
+    const showToast = useCallback((text) => {
+        setToast(text);
+        clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(() => setToast(''), 5000);
+    }, []);
 
     useEffect(() => {
-        const onRejected = (warningMessage) => alert(warningMessage);
+        const onRejected = (warningMessage) => showToast(warningMessage);
+        const onNotice = (text) => showToast(text);
         const onTotal = (total) => setLanternCount(total);
         const onNew = () => setLanternCount(c => c + 1);
         socket.on('wish_rejected', onRejected);
+        socket.on('wish_notice', onNotice);
         socket.on('total_count', onTotal);
         socket.on('new_wish', onNew);
         socket.connect();
         return () => {
             socket.off('wish_rejected', onRejected);
+            socket.off('wish_notice', onNotice);
             socket.off('total_count', onTotal);
             socket.off('new_wish', onNew);
         };
+    }, [showToast]);
+
+    // --- Lantern maker: the lantern waits on the pier while you design it.
+    const openMaker = () => {
+        setMakerError('');
+        setSelectedWish(null);
+        setMaking(true);
+        worldApi.current?.enterComposer(style, author);
+    };
+
+    const closeMaker = useCallback(() => {
+        setMaking(false);
+        worldApi.current?.cancelComposer();
     }, []);
 
-    const handleSubmit = (e) => {
-        e.preventDefault();
-        if (message.trim() === "") return;
-        markSent(message);
-        socket.emit('send_wish', { message, author: author || "Anonymous" });
-        setMessage("");
-        setAuthor("");
+    const changeStyle = (next) => {
+        setStyle(next);
+        try { localStorage.setItem(STYLE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+        worldApi.current?.updateComposer(next, author);
+    };
+
+    const changeAuthor = (name) => {
+        setAuthor(name);
+        worldApi.current?.updateComposer(style, name);
+    };
+
+    const release = () => {
+        const text = message.trim();
+        if (text.length < 5) {
+            setMakerError('Your wish needs at least 5 characters.');
+            return;
+        }
+        const wait = Math.ceil((COOLDOWN_MS - (Date.now() - lastRelease.current)) / 1000);
+        if (wait > 0) {
+            setMakerError(`Take a deep breath… you can release another lantern in ${wait}s.`);
+            return;
+        }
+        lastRelease.current = Date.now();
+        const nonce = makeNonce();
+        const name = author.trim() || 'Anonymous';
+        markSent(text, nonce);
+        socket.emit('send_wish', { message: text, author: name, style, nonce });
+        worldApi.current?.releaseComposer({ message: text, author: name, style, createdAt: new Date().toISOString() });
+        setMaking(false);
+        setMessage('');
     };
 
     const changeQuality = (pref) => {
+        setMaking(false);
         setQualityPreference(pref);
         setPreference(pref);
         setTier(resolveTier(pref));
@@ -155,6 +220,7 @@ function MainWorld() {
                     onLanternClick={handleLanternClick}
                     onLoaded={handleLoaded}
                     onStats={setStats}
+                    apiRef={worldApi}
                 />
             </Suspense>
 
@@ -164,26 +230,11 @@ function MainWorld() {
                         Global Wishes: {lanternCount}
                     </div>
 
-                    <form className="wish-form" onSubmit={handleSubmit}>
-                        <input
-                            type="text"
-                            maxLength={40}
-                            placeholder="Your Name (Optional)"
-                            value={author}
-                            onChange={(e) => setAuthor(e.target.value)}
-                            className="input-author"
-                        />
-                        <input
-                            type="text"
-                            maxLength={300}
-                            placeholder="Type your wish..."
-                            value={message}
-                            onChange={(e) => setMessage(e.target.value)}
-                            className="input-message"
-                            required
-                        />
-                        <button type="submit" className="submit-btn">Release Lantern</button>
-                    </form>
+                    {!making && (
+                        <button className="make-wish-btn" onClick={openMaker}>
+                            <span aria-hidden="true">🏮</span> Make a wish
+                        </button>
+                    )}
                 </div>
             )}
 
@@ -198,6 +249,22 @@ function MainWorld() {
                     onSound={changeSound}
                 />
             )}
+
+            {!isLoading && making && (
+                <LanternMaker
+                    style={style}
+                    onStyle={changeStyle}
+                    author={author}
+                    onAuthor={changeAuthor}
+                    message={message}
+                    onMessage={(m) => { setMessage(m); setMakerError(''); }}
+                    error={makerError}
+                    onRelease={release}
+                    onClose={closeMaker}
+                />
+            )}
+
+            {toast && <div className="toast" role="status">{toast}</div>}
 
             {selectedWish && (
                 <div className="popup-overlay" onClick={() => setSelectedWish(null)}>

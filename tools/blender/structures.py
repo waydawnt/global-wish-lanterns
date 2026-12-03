@@ -8,6 +8,10 @@ import bpy, bmesh, math, random
 from mathutils import Vector, Matrix, Euler
 
 random.seed(42)
+
+# Optional set pieces (off: the lanterns should be the only focus).
+BUILD_BRIDGE = False
+BUILD_BOAT = False
 OUT = r"E:\Github\global-wish-lanterns\frontend\public\models\lake_structures.glb"
 
 # ---------------------------------------------------------------- reset scene
@@ -209,121 +213,123 @@ for sx in (-1, 1):
 pier_obj = pier.to_object(coll)
 
 # =================================================================== BRIDGE
-bridge = Builder('Bridge')
-BY = 62.0
-BX0, BX1 = -92.0, 92.0
-BW = 2.3
+if BUILD_BRIDGE:
+    bridge = Builder('Bridge')
+    BY = 62.0
+    BX0, BX1 = -92.0, 92.0
+    BW = 2.3
 
-def deck_z(x):
-    return 1.25 + 2.6 * math.exp(-(x / 26.0) ** 2)
+    def deck_z(x):
+        return 1.25 + 2.6 * math.exp(-(x / 26.0) ** 2)
 
-def deck_slope(x):
-    return 2.6 * math.exp(-(x / 26.0) ** 2) * (-2 * x / 26.0 ** 2)
+    def deck_slope(x):
+        return 2.6 * math.exp(-(x / 26.0) ** 2) * (-2 * x / 26.0 ** 2)
 
-# planks across Y
-x = BX0
-while x < BX1:
-    w = random.uniform(0.24, 0.3)
-    xc = x + w / 2
-    ang = math.atan(deck_slope(xc))
-    bridge.box((xc, BY + random.uniform(-0.03, 0.03), deck_z(xc) - 0.025 + random.uniform(-0.005, 0.005)),
-               (w, BW + random.uniform(-0.05, 0.06), 0.05),
-               rot=(random.uniform(-0.01, 0.01), -ang, random.uniform(-0.01, 0.01)), grain=1, bevel=0.008)
-    x += w + random.uniform(0.012, 0.02)
+    # planks across Y
+    x = BX0
+    while x < BX1:
+        w = random.uniform(0.24, 0.3)
+        xc = x + w / 2
+        ang = math.atan(deck_slope(xc))
+        bridge.box((xc, BY + random.uniform(-0.03, 0.03), deck_z(xc) - 0.025 + random.uniform(-0.005, 0.005)),
+                   (w, BW + random.uniform(-0.05, 0.06), 0.05),
+                   rot=(random.uniform(-0.01, 0.01), -ang, random.uniform(-0.01, 0.01)), grain=1, bevel=0.008)
+        x += w + random.uniform(0.012, 0.02)
 
-# stringers, in 2 m segments following the arch
-seg = 2.0
-x = BX0
-while x < BX1:
-    x2 = min(x + seg, BX1)
-    for sy in (-0.85, 0.85):
-        p0 = Vector((x, BY + sy, deck_z(x) - 0.13))
-        p1 = Vector((x2, BY + sy, deck_z(x2) - 0.13))
-        mid = (p0 + p1) / 2
-        ang = math.atan2(p1.z - p0.z, p1.x - p0.x)
-        bridge.box(mid, ((p1 - p0).length + 0.02, 0.11, 0.17), rot=(0, -ang, 0), grain=0, bevel=0.01)
-    x = x2
-
-# pile bents
-x = BX0 + 2.0
-while x < BX1 - 1.0:
-    zt = deck_z(x) - 0.22
-    for sy in (-1.15, 1.15):
-        bridge.cylinder((x, BY + sy, -2.4), (x + random.uniform(-0.03, 0.03), BY + sy, zt), random.uniform(0.12, 0.15), 12)
-    bridge.box((x, BY, zt + 0.02), (0.16, BW + 0.6, 0.16), grain=1, bevel=0.012)
-    a = math.atan2(max(zt - 0.4, 0.3), 2.3)
-    bridge.box((x, BY, (zt + 0.2) / 2), (0.05, math.hypot(2.3, zt - 0.2), 0.11), rot=(a, 0, 0), grain=1, bevel=0.006)
-    x += 4.5
-
-# railings: posts every 2.25 m, top + mid rails, lanterns on taller posts
-x = BX0 + 0.3
-rail_posts = []
-while x <= BX1 - 0.2:
-    rail_posts.append(x)
-    x += 2.25
-lantern_every = 6
-for i, rx in enumerate(rail_posts):
-    for sy in (-1, 1):
-        yy = BY + sy * (BW / 2 - 0.05)
-        z0 = deck_z(rx)
-        tall = (i % lantern_every == 3) and ((i // lantern_every) % 2 == (0 if sy < 0 else 1))
-        top = z0 + (1.85 if tall else 1.02)
-        bridge.box((rx, yy, (z0 + top) / 2), (0.1, 0.1, top - z0), grain=2, bevel=0.012)
-        if tall:
-            ax = sy * 0.45
-            bridge.box((rx, yy + ax / 2, top - 0.08), (0.07, abs(ax) + 0.1, 0.08), grain=1, bevel=0.006)
-            c = hanging_lantern(bridge, glass, (rx, yy + ax, top - 0.12), size=0.2, chain=0.12)
-            anchor('Light_Bridge_%02d' % len([o for o in coll.objects if o.name.startswith('Light_Bridge')]), c)
-for a, b2 in zip(rail_posts[:-1], rail_posts[1:]):
-    for sy in (-1, 1):
-        yy = BY + sy * (BW / 2 - 0.05)
-        for h, thick in ((1.0, 0.09), (0.55, 0.06)):
-            p0 = Vector((a, yy, deck_z(a) + h))
-            p1 = Vector((b2, yy, deck_z(b2) + h))
+    # stringers, in 2 m segments following the arch
+    seg = 2.0
+    x = BX0
+    while x < BX1:
+        x2 = min(x + seg, BX1)
+        for sy in (-0.85, 0.85):
+            p0 = Vector((x, BY + sy, deck_z(x) - 0.13))
+            p1 = Vector((x2, BY + sy, deck_z(x2) - 0.13))
+            mid = (p0 + p1) / 2
             ang = math.atan2(p1.z - p0.z, p1.x - p0.x)
-            bridge.box((p0 + p1) / 2, ((p1 - p0).length + 0.04, 0.07, thick), rot=(0, -ang, 0), grain=0, bevel=0.01)
+            bridge.box(mid, ((p1 - p0).length + 0.02, 0.11, 0.17), rot=(0, -ang, 0), grain=0, bevel=0.01)
+        x = x2
 
-bridge_obj = bridge.to_object(coll)
+    # pile bents
+    x = BX0 + 2.0
+    while x < BX1 - 1.0:
+        zt = deck_z(x) - 0.22
+        for sy in (-1.15, 1.15):
+            bridge.cylinder((x, BY + sy, -2.4), (x + random.uniform(-0.03, 0.03), BY + sy, zt), random.uniform(0.12, 0.15), 12)
+        bridge.box((x, BY, zt + 0.02), (0.16, BW + 0.6, 0.16), grain=1, bevel=0.012)
+        a = math.atan2(max(zt - 0.4, 0.3), 2.3)
+        bridge.box((x, BY, (zt + 0.2) / 2), (0.05, math.hypot(2.3, zt - 0.2), 0.11), rot=(a, 0, 0), grain=1, bevel=0.006)
+        x += 4.5
+
+    # railings: posts every 2.25 m, top + mid rails, lanterns on taller posts
+    x = BX0 + 0.3
+    rail_posts = []
+    while x <= BX1 - 0.2:
+        rail_posts.append(x)
+        x += 2.25
+    lantern_every = 6
+    for i, rx in enumerate(rail_posts):
+        for sy in (-1, 1):
+            yy = BY + sy * (BW / 2 - 0.05)
+            z0 = deck_z(rx)
+            tall = (i % lantern_every == 3) and ((i // lantern_every) % 2 == (0 if sy < 0 else 1))
+            top = z0 + (1.85 if tall else 1.02)
+            bridge.box((rx, yy, (z0 + top) / 2), (0.1, 0.1, top - z0), grain=2, bevel=0.012)
+            if tall:
+                ax = sy * 0.45
+                bridge.box((rx, yy + ax / 2, top - 0.08), (0.07, abs(ax) + 0.1, 0.08), grain=1, bevel=0.006)
+                c = hanging_lantern(bridge, glass, (rx, yy + ax, top - 0.12), size=0.2, chain=0.12)
+                anchor('Light_Bridge_%02d' % len([o for o in coll.objects if o.name.startswith('Light_Bridge')]), c)
+    for a, b2 in zip(rail_posts[:-1], rail_posts[1:]):
+        for sy in (-1, 1):
+            yy = BY + sy * (BW / 2 - 0.05)
+            for h, thick in ((1.0, 0.09), (0.55, 0.06)):
+                p0 = Vector((a, yy, deck_z(a) + h))
+                p1 = Vector((b2, yy, deck_z(b2) + h))
+                ang = math.atan2(p1.z - p0.z, p1.x - p0.x)
+                bridge.box((p0 + p1) / 2, ((p1 - p0).length + 0.04, 0.07, thick), rot=(0, -ang, 0), grain=0, bevel=0.01)
+
+    bridge_obj = bridge.to_object(coll)
 
 # ================================================================= ROWBOAT
-boat = Builder('Rowboat')
-bm = boat.bm
-L, N, M = 3.6, 22, 12
-rows = []
-for i in range(N + 1):
-    t = i / N
-    half = 0.68 * math.sin(math.pi * max(min(t, 0.999), 0.001)) ** 0.55
-    depth = 0.42 * math.sin(math.pi * t) ** 0.35 + 0.02
-    lift = 0.2 * (2 * t - 1) ** 4 + 0.06 * (2 * t - 1) ** 2
-    ring = []
-    for j in range(M + 1):
-        th = -math.pi / 2 + math.pi * j / M
-        xx = half * math.sin(th)
-        zz = -depth * math.cos(th) ** 1.6 + lift + 0.32
-        ring.append(bm.verts.new((xx, (t - 0.5) * L, zz)))
-    rows.append(ring)
-faces = []
-for i in range(N):
-    for j in range(M):
-        faces.append(bm.faces.new((rows[i][j], rows[i][j + 1], rows[i + 1][j + 1], rows[i + 1][j])))
-bmesh.ops.recalc_face_normals(bm, faces=faces)
-ext = bmesh.ops.solidify(bm, geom=faces, thickness=0.035)
-hull_verts = list({v for f in faces for v in f.verts} | {v for g in ext['geom'] if isinstance(g, bmesh.types.BMVert) for v in [g]})
-boat._finish_part(hull_verts, 'BoatPaint', 1, (1, 1, 1), (0, 0))
-# gunwale rails and seats
-for sx in (-1, 1):
-    pts = [(sx * 0.68 * math.sin(math.pi * max(min(i / N, .999), .001)) ** 0.55,
-            (i / N - 0.5) * L,
-            0.2 * (2 * i / N - 1) ** 4 + 0.06 * (2 * i / N - 1) ** 2 + 0.34) for i in range(N + 1)]
-    for p0, p1 in zip(pts[2:-3], pts[3:-2]):
-        boat.cylinder(p0, p1, 0.03, 6)
-for sy, w in ((-0.7, 1.05), (0.35, 1.2)):
-    boat.box((0, sy, 0.22), (w, 0.26, 0.04), grain=0, bevel=0.006)
-boat_obj = boat.to_object(coll)
-# moored beside the pier, slightly turned, floating
-boat_obj.location = (PIER_W / 2 + 1.05, -5.5, -0.06)
-boat_obj.rotation_euler = (0.0, 0.02, 0.12)
-anchor('Boat_Origin', boat_obj.location)
+if BUILD_BOAT:
+    boat = Builder('Rowboat')
+    bm = boat.bm
+    L, N, M = 3.6, 22, 12
+    rows = []
+    for i in range(N + 1):
+        t = i / N
+        half = 0.68 * math.sin(math.pi * max(min(t, 0.999), 0.001)) ** 0.55
+        depth = 0.42 * math.sin(math.pi * t) ** 0.35 + 0.02
+        lift = 0.2 * (2 * t - 1) ** 4 + 0.06 * (2 * t - 1) ** 2
+        ring = []
+        for j in range(M + 1):
+            th = -math.pi / 2 + math.pi * j / M
+            xx = half * math.sin(th)
+            zz = -depth * math.cos(th) ** 1.6 + lift + 0.32
+            ring.append(bm.verts.new((xx, (t - 0.5) * L, zz)))
+        rows.append(ring)
+    faces = []
+    for i in range(N):
+        for j in range(M):
+            faces.append(bm.faces.new((rows[i][j], rows[i][j + 1], rows[i + 1][j + 1], rows[i + 1][j])))
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    ext = bmesh.ops.solidify(bm, geom=faces, thickness=0.035)
+    hull_verts = list({v for f in faces for v in f.verts} | {v for g in ext['geom'] if isinstance(g, bmesh.types.BMVert) for v in [g]})
+    boat._finish_part(hull_verts, 'BoatPaint', 1, (1, 1, 1), (0, 0))
+    # gunwale rails and seats
+    for sx in (-1, 1):
+        pts = [(sx * 0.68 * math.sin(math.pi * max(min(i / N, .999), .001)) ** 0.55,
+                (i / N - 0.5) * L,
+                0.2 * (2 * i / N - 1) ** 4 + 0.06 * (2 * i / N - 1) ** 2 + 0.34) for i in range(N + 1)]
+        for p0, p1 in zip(pts[2:-3], pts[3:-2]):
+            boat.cylinder(p0, p1, 0.03, 6)
+    for sy, w in ((-0.7, 1.05), (0.35, 1.2)):
+        boat.box((0, sy, 0.22), (w, 0.26, 0.04), grain=0, bevel=0.006)
+    boat_obj = boat.to_object(coll)
+    # moored beside the pier, slightly turned, floating
+    boat_obj.location = (PIER_W / 2 + 1.05, -5.5, -0.06)
+    boat_obj.rotation_euler = (0.0, 0.02, 0.12)
+    anchor('Boat_Origin', boat_obj.location)
 
 glass_obj = glass.to_object(coll)
 

@@ -14,7 +14,7 @@ export const TIERS = {
         labels: 4,
         bloomScale: 0.5,
         grain: false,
-        fireflies: 40,
+        fireflies: 0,
         targetFps: 30,
     },
     medium: {
@@ -29,7 +29,7 @@ export const TIERS = {
         labels: 8,
         bloomScale: 0.5,
         grain: true,
-        fireflies: 120,
+        fireflies: 0,
         targetFps: 50,
     },
     high: {
@@ -44,7 +44,7 @@ export const TIERS = {
         labels: 12,
         bloomScale: 0.75,
         grain: true,
-        fireflies: 220,
+        fireflies: 50,
         targetFps: 55,
     },
     ultra: {
@@ -59,7 +59,7 @@ export const TIERS = {
         labels: 16,
         bloomScale: 1,
         grain: true,
-        fireflies: 360,
+        fireflies: 80,
         targetFps: 55,
     },
 };

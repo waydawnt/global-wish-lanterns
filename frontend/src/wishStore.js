@@ -5,7 +5,7 @@ const MAX_KEPT = 2000;
 const wishes = [];
 const listeners = new Set();
 let attached = false;
-let lastSent = null; // { message, at } — to recognise our own lantern
+let lastSent = null; // { message, nonce, at } — to recognise our own lantern
 
 function emit(event) {
     listeners.forEach(fn => fn(event));
@@ -24,14 +24,15 @@ export function attachSocket(socket) {
     socket.on('new_wish', (wish) => {
         wishes.push(wish);
         if (wishes.length > MAX_KEPT) wishes.shift();
-        const own = !!lastSent && lastSent.message === wish.message && Date.now() - lastSent.at < 15000;
+        const own = !!lastSent && Date.now() - lastSent.at < 15000 &&
+            ((lastSent.nonce && wish.nonce === lastSent.nonce) || lastSent.message === wish.message);
         if (own) lastSent = null;
         emit({ type: 'add', wish, own });
     });
 }
 
-export function markSent(message) {
-    lastSent = { message: message.trim(), at: Date.now() };
+export function markSent(message, nonce) {
+    lastSent = { message: message.trim(), nonce, at: Date.now() };
 }
 
 export function getWishes() {
