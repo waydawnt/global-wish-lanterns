@@ -159,6 +159,9 @@ export class LanternSystem {
         };
         this.items[i] = item;
         const brightness = own ? 1.5 : 0.85 + Math.random() * 0.3;
+        item.bright = brightness;
+        item.dying = 0;
+        item.ceiling = own ? 230 : undefined; // set on first update (needs the viewer)
         this.batches[s.shape].add(item, styleAttributes(s), brightness);
         return item;
     }
@@ -170,14 +173,32 @@ export class LanternSystem {
         Object.values(this.batches).forEach(b => b.clear());
     }
 
-    /** Where a recycled lantern re-enters the sky. */
+    /**
+     * Real sky lanterns burn out after a few minutes. When one reaches its
+     * ceiling its flame dies and it fades away; a lantern is then released
+     * again from the lake, so the sky stays full at every height.
+     */
+    static ceilingFor(item, viewer) {
+        const r = Math.hypot(item.pos.x - viewer.x, item.pos.z - viewer.z);
+        return Math.max(item.pos.y + 6, 22 + Math.random() * (40 + r * 0.35));
+    }
+
     respawn(item, viewer) {
         const angle = Math.random() * Math.PI * 2;
-        const radius = 60 + Math.pow(Math.random(), 1.4) * 800;
-        item.pos.set(viewer.x + Math.cos(angle) * radius, 2 + Math.random() * 25, viewer.z + Math.sin(angle) * radius);
+        const radius = 30 + Math.pow(Math.random(), 1.5) * 610;
+        item.pos.set(viewer.x + Math.cos(angle) * radius, 0.3, viewer.z + Math.sin(angle) * radius);
         item.vel.set(0, 0, 0);
         item.age = 0;
-        item.fadeIn = 4;
+        item.fadeIn = 3;
+        item.dying = 0;
+        item.ceiling = LanternSystem.ceilingFor(item, viewer);
+        this.setBrightness(item, item.bright);
+    }
+
+    setBrightness(item, v) {
+        const b = item.batch;
+        b.seed.setY(item.slot, v);
+        b.seed.needsUpdate = true;
     }
 
     /** Call when the camera FOV or viewport height changes. */
@@ -208,7 +229,15 @@ export class LanternSystem {
             it.vel.y += (it.rise * (0.35 + 0.65 * lift) - it.vel.y) * k;
             p.addScaledVector(it.vel, dt);
 
-            if (p.y > 280 || Math.abs(p.x - viewer.x) > 1500 || Math.abs(p.z - viewer.z) > 1500) {
+            if (it.ceiling === undefined) it.ceiling = LanternSystem.ceilingFor(it, viewer);
+            if (p.y > it.ceiling || it.dying > 0) {
+                // the candle gutters out over ~6 s
+                it.dying += dt;
+                const f = Math.max(0, 1 - it.dying / 6);
+                this.setBrightness(it, it.bright * f * f * (0.85 + 0.15 * Math.sin(time * 17 + it.phase)));
+                if (f <= 0) this.respawn(it, viewer);
+            }
+            if (Math.abs(p.x - viewer.x) > 1500 || Math.abs(p.z - viewer.z) > 1500) {
                 this.respawn(it, viewer);
             }
 

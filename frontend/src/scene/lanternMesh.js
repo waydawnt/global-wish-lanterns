@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { NOISE_GLSL } from './shaders/noise.glsl.js';
 
 // Lantern shapes + the shared "paper lit from inside" shader.
@@ -9,7 +10,7 @@ export const LANTERN_HEIGHT = 1.2;
 
 export const SHAPE_DEFS = {
     classic: { flameY: 0.14, ribs: 8, hoop: 1, crown: 1, flat: 0, repeat: 6 },
-    lotus: { flameY: 0.30, ribs: 0, hoop: 0, crown: 0, flat: 0, repeat: 8 },
+    lotus: { flameY: 0.36, ribs: 8, hoop: 0, crown: 1, flat: 0, repeat: 8 },
     orb: { flameY: 0.42, ribs: 10, hoop: 1, crown: 0, flat: 0, repeat: 6 },
     star: { flameY: 0.60, ribs: 0, hoop: 0, crown: 0, flat: 1, repeat: 5 },
     heart: { flameY: 0.55, ribs: 0, hoop: 0, crown: 0, flat: 1, repeat: 5 },
@@ -40,36 +41,68 @@ function orbGeometry(seg) {
     return lathe(pts, seg);
 }
 
+function petalRing(count, angleOffset, { profile, baseY, rise, gap, flare, width, cup }) {
+    // Curved paper petals around the base, like the lotus sky lanterns sold
+    // for festivals: each petal is a pointed leaf, cupped and tilted outward.
+    const rows = 10, cols = 8;
+    const geos = [];
+    for (let k = 0; k < count; k++) {
+        const theta0 = angleOffset + (k / count) * Math.PI * 2;
+        const pos = [];
+        const idx = [];
+        for (let j = 0; j <= rows; j++) {
+            const sAlong = j / rows;
+            // hug the balloon, curling outward towards the tip
+            const y = baseY + rise * sAlong;
+            const r = profile(y) + gap + flare * sAlong * sAlong;
+            const w = width * Math.pow(Math.sin(Math.PI * Math.pow(sAlong, 0.8)), 0.7) + 0.002; // broad, rounded petal
+            for (let i = 0; i <= cols; i++) {
+                const t = i / cols * 2 - 1;
+                const theta = theta0 + (t * w) / Math.max(r, 0.05);
+                const rr = r + cup * (1 - t * t) * Math.sin(Math.PI * sAlong); // rounded, cupped petal
+                pos.push(Math.cos(theta) * rr, y, Math.sin(theta) * rr);
+            }
+        }
+        for (let j = 0; j < rows; j++) {
+            for (let i = 0; i < cols; i++) {
+                const p0 = j * (cols + 1) + i;
+                const p1 = p0 + cols + 1;
+                idx.push(p0, p1, p0 + 1, p0 + 1, p1, p1 + 1);
+            }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        geos.push(g);
+    }
+    return geos;
+}
+
 function lotusGeometry(seg) {
-    // Parametric bowl with 8 petals whose tips rise and curl outward.
-    const rows = 18;
-    const cols = Math.max(48, seg * 2);
-    const pos = [];
-    const idx = [];
-    for (let j = 0; j <= rows; j++) {
-        const t = j / rows;
-        for (let i = 0; i <= cols; i++) {
-            const th = (i / cols) * Math.PI * 2;
-            const petal = Math.pow(Math.abs(Math.cos(th * 4)), 2.5);
-            const bowl = 0.16 + 0.34 * Math.sin(Math.min(t * 1.25, 1) * Math.PI * 0.5);
-            const flare = t > 0.6 ? (t - 0.6) * 0.45 * petal : 0;
-            const r = bowl * (1 + 0.12 * petal * t) + flare;
-            const y = t * (0.78 + 0.42 * petal);
-            pos.push(Math.cos(th) * r, y, Math.sin(th) * r);
+    // Rounded paper balloon (open at the bottom for the candle) ...
+    const pts = [
+        [0.17, 0.24], [0.24, 0.30], [0.33, 0.42], [0.39, 0.58], [0.41, 0.74],
+        [0.39, 0.90], [0.33, 1.04], [0.22, 1.14], [0.09, 1.19], [0.0, 1.20],
+    ];
+    const profile = (y) => {
+        if (y <= pts[0][1]) return pts[0][0];
+        for (let i = 1; i < pts.length; i++) {
+            if (y <= pts[i][1]) {
+                const t = (y - pts[i - 1][1]) / (pts[i][1] - pts[i - 1][1]);
+                return pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t;
+            }
         }
-    }
-    for (let j = 0; j < rows; j++) {
-        for (let i = 0; i < cols; i++) {
-            const a = j * (cols + 1) + i;
-            const b = a + cols + 1;
-            idx.push(a, b, a + 1, a + 1, b, b + 1);
-        }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
+        return 0;
+    };
+    const body = lathe(pts, seg);
+    // ... held by two rings of paper petals wrapping its lower half.
+    const outer = petalRing(8, 0, { profile, baseY: 0.20, rise: 0.46, gap: 0.03, flare: 0.10, width: 0.20, cup: 0.03 });
+    const inner = petalRing(8, Math.PI / 8, { profile, baseY: 0.22, rise: 0.58, gap: 0.012, flare: 0.05, width: 0.18, cup: 0.025 });
+    const merged = mergeGeometries([body, ...outer, ...inner].map(g => g.index ? g.toNonIndexed() : g), false);
+    [body, ...outer, ...inner].forEach(g => g.dispose());
+    merged.computeVertexNormals();
+    return merged;
 }
 
 function extruded(shape, depth, bevel) {

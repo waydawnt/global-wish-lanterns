@@ -55,7 +55,7 @@ export function terrainHeight(x, z) {
 
 export function createTerrain(tier) {
     const N = tier.name === 'low' ? 110 : 190;
-    const R = 420;
+    const R = 470; // edge sits just behind the treeline ring (radius 420)
     const positions = [];
     const colors = [];
     const indices = [];
@@ -68,8 +68,15 @@ export function createTerrain(tier) {
 
     for (let j = 0; j <= N; j++) {
         for (let i = 0; i <= N; i++) {
-            const x = warp(i / N * 2 - 1);
-            const z = warp(j / N * 2 - 1);
+            // square -> disc (elliptical grid mapping), then denser near the viewer
+            const u = i / N * 2 - 1;
+            const v = j / N * 2 - 1;
+            const du = u * Math.sqrt(1 - v * v / 2);
+            const dv = v * Math.sqrt(1 - u * u / 2);
+            const rr = Math.hypot(du, dv);
+            const k = rr > 1e-6 ? warp(rr) / rr : 0;
+            const x = du * k;
+            const z = dv * k;
             const y = terrainHeight(x, z);
             positions.push(x, y, z);
             const d = landDistance(x, z);

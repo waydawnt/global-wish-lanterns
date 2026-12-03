@@ -56,8 +56,8 @@ const FilmShader = {
 
 function initialPosition(viewer) {
     const angle = Math.random() * Math.PI * 2;
-    const radius = 14 + Math.pow(Math.random(), 1.6) * 750;
-    const y = 4 + Math.random() * (25 + radius * 0.28);
+    const radius = 14 + Math.pow(Math.random(), 1.6) * 650;
+    const y = 2 + Math.random() * (25 + radius * 0.33); // spread below their burn-out ceilings
     return new THREE.Vector3(viewer.x + Math.cos(angle) * radius, y, viewer.z + Math.sin(angle) * radius);
 }
 
@@ -119,8 +119,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
             controls.screenSpacePanning = false;
             controls.rotateSpeed = 0.6;
             controls.minDistance = 3;
-            controls.maxDistance = 450;
-            controls.minPolarAngle = THREE.MathUtils.degToRad(5);
+            controls.maxDistance = 220;   // stay inside the valley: the world edge is never in view
+            controls.minPolarAngle = THREE.MathUtils.degToRad(22);
             controls.maxPolarAngle = THREE.MathUtils.degToRad(100);
         } else {
             camera.fov = 60;
@@ -502,7 +502,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
             if (maker.anim(dt) === false && !maker.active) maker.anim = null;
         } else if (!maker.active) {
             controls.update();
-            if (cameraMode === 'free' && camera.position.y < 0.6) camera.position.y = 0.6;
+            if (cameraMode === 'free') camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.6, 110);
         }
         if (hero.group.visible) hero.update(elapsed);
 

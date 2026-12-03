@@ -124,7 +124,7 @@ const WaterShader = {
 };
 
 export function createWater(renderer, tier, viewerXZ) {
-    const geometry = new THREE.PlaneGeometry(9000, 9000);
+    const geometry = new THREE.CircleGeometry(4500, 128); // round: no square edge from above
     const size = new THREE.Vector2();
     renderer.getDrawingBufferSize(size);
 
