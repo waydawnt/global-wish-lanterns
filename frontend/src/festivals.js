@@ -73,6 +73,19 @@ export const FESTIVALS = [
         sky: {},
     },
     {
+        id: 'valentines',
+        name: "Valentine's Day",
+        greeting: "Happy Valentine's Day",
+        icon: '💞',
+        yearly: ['02-13', '02-14'],
+        presets: [
+            { label: 'Red thread', style: { shape: 'twin', paper: 'rose', pattern: 'hearts', flame: 'rose' } },
+            { label: 'Crimson heart', style: { shape: 'heart', paper: 'crimson', pattern: 'none', flame: 'warm' } },
+            { label: 'Blush orb', style: { shape: 'orb', paper: 'peach', pattern: 'hearts', flame: 'rose' } },
+        ],
+        sky: {},
+    },
+    {
         id: 'holi',
         name: 'Holi',
         greeting: 'Happy Holi',

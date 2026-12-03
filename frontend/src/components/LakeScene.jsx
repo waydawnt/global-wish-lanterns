@@ -4,15 +4,15 @@ import { getWishes, subscribe } from '../wishStore.js';
 
 // Thin React wrapper around the Three.js world. Remount (change `tier`) to
 // rebuild the scene at a different quality.
-const LakeScene = ({ tier, cameraMode = 'shore', festival = null, onLanternClick, onLoaded, onStats, apiRef }) => {
+const LakeScene = ({ tier, cameraMode = 'shore', festival = null, onLanternClick, onLoaded, onStats, onFollowChange, apiRef }) => {
     const worldRef = useRef(null);
     const cameraModeRef = useRef(cameraMode);
     const mountRef = useRef(null);
-    const callbacks = useRef({ onLanternClick, onLoaded, onStats });
+    const callbacks = useRef({ onLanternClick, onLoaded, onStats, onFollowChange });
 
     useEffect(() => {
-        callbacks.current = { onLanternClick, onLoaded, onStats };
-    }, [onLanternClick, onLoaded, onStats]);
+        callbacks.current = { onLanternClick, onLoaded, onStats, onFollowChange };
+    }, [onLanternClick, onLoaded, onStats, onFollowChange]);
 
     useEffect(() => {
         const container = mountRef.current;
@@ -22,6 +22,7 @@ const LakeScene = ({ tier, cameraMode = 'shore', festival = null, onLanternClick
                 tier,
                 onLanternClick: (wish) => callbacks.current.onLanternClick?.(wish),
                 onStats: (s) => callbacks.current.onStats?.(s),
+                onFollowChange: (v) => callbacks.current.onFollowChange?.(v),
                 cameraMode: cameraModeRef.current,
                 festival,
             });

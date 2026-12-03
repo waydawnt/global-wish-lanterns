@@ -117,6 +117,11 @@ const WaterShader = {
             vec3 refl = texture2DProj(tDiffuse, uv).rgb;
 
             vec3 col = mix(uDeep, refl, fresnel);
+            // Ripple slopes tilt towards the brighter horizon sky and catch
+            // nearby light, so rings and wakes read as soft silver lines.
+            float slope = length(rip);
+            float sheen = smoothstep(0.02, 0.35, slope) * (0.35 + 0.65 * smoothstep(0.0, 0.25, rip.y));
+            col += (vec3(0.022, 0.03, 0.05) + refl * 0.45) * sheen;
             gl_FragColor = vec4(col, 1.0);
             #include <fog_fragment>
         }

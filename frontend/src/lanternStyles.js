@@ -8,6 +8,7 @@ export const SHAPES = [
     { id: 'orb', label: 'Orb' },
     { id: 'star', label: 'Star' },
     { id: 'heart', label: 'Heart' },
+    { id: 'twin', label: 'Twin' },
 ];
 
 export const PAPERS = [

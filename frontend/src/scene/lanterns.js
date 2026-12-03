@@ -9,6 +9,7 @@ import { SHAPES, PAPER_BY_ID, FLAME_BY_ID, PATTERN_BY_ID, styleForWish, normaliz
 // InstancedMeshes each), so 1,500 styled lanterns cost ~10 draw calls.
 // Motion is simulated on the CPU with a cheap buoyancy + wind model.
 
+const WRAP_RADIUS = 900;
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
@@ -33,7 +34,7 @@ class ShapeBatch {
         this.items = new Array(capacity);
 
         const shellGeo = getShapeGeometry(shape, radialSegments).clone();
-        const flameGeo = getFlameGeometry().clone();
+        const flameGeo = getFlameGeometry(shape).clone();
         this.tint = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
         this.flame = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
         this.seed = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
@@ -160,8 +161,8 @@ export class LanternSystem {
         this.items[i] = item;
         const brightness = own ? 1.5 : 0.85 + Math.random() * 0.3;
         item.bright = brightness;
-        item.dying = 0;
-        item.ceiling = own ? 230 : undefined; // set on first update (needs the viewer)
+        item.fade = 1;
+        item.ceiling = own ? 48 : undefined; // set on first update (needs the viewer)
         this.batches[s.shape].add(item, styleAttributes(s), brightness);
         return item;
     }
@@ -174,25 +175,27 @@ export class LanternSystem {
     }
 
     /**
-     * Real sky lanterns burn out after a few minutes. When one reaches its
-     * ceiling its flame dies and it fades away; a lantern is then released
-     * again from the lake, so the sky stays full at every height.
+     * Wishes never burn out. Each lantern rises to its own floating height
+     * (nearer lanterns float lower so the view stays full) and then hovers
+     * there forever, bobbing and drifting with the wind.
      */
     static ceilingFor(item, viewer) {
         const r = Math.hypot(item.pos.x - viewer.x, item.pos.z - viewer.z);
-        return Math.max(item.pos.y + 6, 22 + Math.random() * (40 + r * 0.35));
+        // most float within the natural view (below ~35° from where you stand)
+        return Math.max(item.pos.y + 6, 12 + Math.pow(Math.random(), 1.4) * (30 + r * 0.55));
     }
 
-    respawn(item, viewer) {
-        const angle = Math.random() * Math.PI * 2;
-        const radius = 30 + Math.pow(Math.random(), 1.5) * 610;
-        item.pos.set(viewer.x + Math.cos(angle) * radius, 0.3, viewer.z + Math.sin(angle) * radius);
-        item.vel.set(0, 0, 0);
-        item.age = 0;
-        item.fadeIn = 3;
-        item.dying = 0;
-        item.ceiling = LanternSystem.ceilingFor(item, viewer);
-        this.setBrightness(item, item.bright);
+    /**
+     * A lantern drifting beyond the horizon fades out there and drifts back
+     * in from the opposite side at the same height: none is ever lost.
+     */
+    wrap(item, viewer) {
+        const dx = item.pos.x - viewer.x;
+        const dz = item.pos.z - viewer.z;
+        const r = Math.hypot(dx, dz);
+        const k = -(WRAP_RADIUS - 40) / r;
+        item.pos.x = viewer.x + dx * k;
+        item.pos.z = viewer.z + dz * k;
     }
 
     setBrightness(item, v) {
@@ -216,9 +219,20 @@ export class LanternSystem {
 
             // Wind: steady breeze plus slow, large swirls shared by
             // neighbouring lanterns so they drift together.
+            // Valley breeze: a slow swirl around the lake keeps every lantern
+            // near its own distance from you (so the sky never empties out
+            // downwind), plus local gusts that make neighbours drift together.
             const p = it.pos;
-            const wx = 0.22 + 0.35 * Math.sin(p.z * 0.011 + time * 0.05) + 0.12 * Math.sin(p.y * 0.05 + time * 0.13);
-            const wz = -0.30 + 0.35 * Math.cos(p.x * 0.009 - time * 0.04) + 0.12 * Math.cos(p.y * 0.04 + time * 0.11);
+            const dx = p.x - viewer.x;
+            const dz = p.z - viewer.z;
+            const r = Math.hypot(dx, dz) || 1;
+            if (it.home === undefined) it.home = Math.max(r, it.own ? 70 : 25);
+            const radial = THREE.MathUtils.clamp((it.home - r) * 0.01, -0.25, 0.25);
+            const swirl = 0.16 + 0.06 * Math.sin(it.phase);
+            const wx = (-dz / r) * swirl + (dx / r) * radial
+                + 0.3 * Math.sin(p.z * 0.011 + time * 0.05) + 0.1 * Math.sin(p.y * 0.05 + time * 0.13);
+            const wz = (dx / r) * swirl + (dz / r) * radial
+                + 0.3 * Math.cos(p.x * 0.009 - time * 0.04) + 0.1 * Math.cos(p.y * 0.04 + time * 0.11);
 
             // Buoyancy with drag towards terminal velocity (first seconds:
             // slow lift-off as the air inside heats).
@@ -226,19 +240,23 @@ export class LanternSystem {
             const k = Math.min(1, dt * 0.6);
             it.vel.x += (wx * lift - it.vel.x) * k;
             it.vel.z += (wz * lift - it.vel.z) * k;
-            it.vel.y += (it.rise * (0.35 + 0.65 * lift) - it.vel.y) * k;
+            const climbing = it.ceiling === undefined || p.y < it.ceiling - 12;
+            if (climbing) it.vel.y += (it.rise * (0.35 + 0.65 * lift) - it.vel.y) * k;
             p.addScaledVector(it.vel, dt);
 
             if (it.ceiling === undefined) it.ceiling = LanternSystem.ceilingFor(it, viewer);
-            if (p.y > it.ceiling || it.dying > 0) {
-                // the candle gutters out over ~6 s
-                it.dying += dt;
-                const f = Math.max(0, 1 - it.dying / 6);
-                this.setBrightness(it, it.bright * f * f * (0.85 + 0.15 * Math.sin(time * 17 + it.phase)));
-                if (f <= 0) this.respawn(it, viewer);
+            // near its floating height the lift fades and it just bobs
+            const hover = THREE.MathUtils.smoothstep(p.y, it.ceiling - 12, it.ceiling);
+            if (hover > 0) {
+                it.vel.y += (0.12 * Math.sin(time * 0.21 + it.phase) * hover - it.vel.y) * hover * Math.min(1, dt * 0.8);
             }
-            if (Math.abs(p.x - viewer.x) > 1500 || Math.abs(p.z - viewer.z) > 1500) {
-                this.respawn(it, viewer);
+            // safety net: fade near the horizon ring, wrap to the far side
+            const rNow = Math.hypot(p.x - viewer.x, p.z - viewer.z);
+            if (rNow > WRAP_RADIUS) this.wrap(it, viewer);
+            const fade = 1 - THREE.MathUtils.smoothstep(rNow, WRAP_RADIUS - 90, WRAP_RADIUS);
+            if (Math.abs(fade - it.fade) > 0.02) {
+                it.fade = fade;
+                this.setBrightness(it, it.bright * fade);
             }
 
             // Pendulum sway + lean into the wind + slow spin.
@@ -285,6 +303,13 @@ export class LanternSystem {
             if (score < bestScore) { bestScore = score; best = i; }
         }
         return best >= 0 ? this.items[best] : null;
+    }
+
+    findByWishId(id) {
+        for (let i = 0; i < this.count; i++) {
+            if (this.items[i].wish && this.items[i].wish._id === id) return this.items[i];
+        }
+        return null;
     }
 
     /** The n lanterns nearest the camera (within maxDist). */
@@ -353,7 +378,7 @@ export class HeroLantern {
             this.flameMesh.material.dispose();
         }
         const shellGeo = getShapeGeometry(shape, this.radialSegments).clone();
-        const flameGeo = getFlameGeometry().clone();
+        const flameGeo = getFlameGeometry(shape).clone();
         this.tint = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
         this.flameAttr = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
         this.seed = new THREE.InstancedBufferAttribute(new Float32Array([0.37, 1.5, 0]), 3);
@@ -376,7 +401,7 @@ export class HeroLantern {
 
     setStyle(style, name) {
         const s = normalizeStyle(style);
-        if (s.shape !== this.shape) this.build(s.shape);
+        if (s.shape !== this.shape) { this.build(s.shape); this.nameKey = null; }
         this.style = s;
         const a = styleAttributes(s);
         this.tint.setXYZ(0, ...a.tint);
@@ -387,23 +412,36 @@ export class HeroLantern {
         this.applyUniforms();
     }
 
-    setName(name) {
-        name = (name || '').trim().slice(0, 24);
-        if (name === this.name && this.uniforms.uHasName.value === (name ? 1 : 0)) return;
-        this.name = name;
+    /** `names` is a string or { name, partner } (couples). */
+    setName(names) {
+        const n = typeof names === 'object' && names ? names : { name: names };
+        const name = (n.name || '').trim().slice(0, 24);
+        const partner = (n.partner || '').trim().slice(0, 24);
+        const twin = this.shape === 'twin';
+        const key = `${name}|${partner}|${twin}`;
+        if (key === this.nameKey) return;
+        this.nameKey = key;
+        this.name = name || partner;
         const ctx = this.nameCanvas.getContext('2d');
         ctx.clearRect(0, 0, 512, 256);
-        if (name) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(0,0,0,0.9)';
+        const write = (text, x, maxW) => {
             let size = 120;
-            ctx.font = `${size}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
-            while (ctx.measureText(name).width > 470 && size > 40) {
-                size -= 6;
-                ctx.font = `${size}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
-            }
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = 'rgba(0,0,0,0.9)';
-            ctx.fillText(name, 256, 128);
+            const font = (px) => `${px}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
+            ctx.font = font(size);
+            while (ctx.measureText(text).width > maxW && size > 30) { size -= 6; ctx.font = font(size); }
+            ctx.fillText(text, x, 128);
+        };
+        if (twin && partner) {
+            // one name on each lantern of the pair
+            if (name) write(name, 128, 220);
+            write(partner, 384, 220);
+        } else if (name && partner) {
+            write(`${name} ♥ ${partner}`, 256, 470);
+        } else if (this.name) {
+            write(this.name, 256, 470);
         }
         this.nameTex.needsUpdate = true;
         this.applyUniforms();

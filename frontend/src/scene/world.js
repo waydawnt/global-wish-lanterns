@@ -12,8 +12,8 @@ import { createHills } from './hills.js';
 import { LanternSystem, HeroLantern } from './lanterns.js';
 import { LabelPool } from './labels.js';
 import { createFireflies } from './fireflies.js';
-import { playPlip } from '../ambience.js';
-import { createTerrain } from './terrain.js';
+import { playPlip, setStir } from '../ambience.js';
+import { createTerrain, shoreZ } from './terrain.js';
 import { createStructures } from './structures.js';
 import { createVegetation } from './vegetation.js';
 import { createSnow } from './snow.js';
@@ -61,7 +61,7 @@ function initialPosition(viewer) {
     return new THREE.Vector3(viewer.x + Math.cos(angle) * radius, y, viewer.z + Math.sin(angle) * radius);
 }
 
-export function createWorld(container, { tier, onLanternClick, onStats, cameraMode: initialCameraMode = 'shore', festival = null }) {
+export function createWorld(container, { tier, onLanternClick, onStats, onFollowChange, cameraMode: initialCameraMode = 'shore', festival = null }) {
     const width = () => container.clientWidth || window.innerWidth;
     const height = () => container.clientHeight || window.innerHeight;
 
@@ -101,6 +101,9 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         anim: null,        // per-frame function(dt) -> false when finished
         deferredMode: null, // camera mode chosen while composing
     };
+    // Chase camera following one lantern (yours, or one shared with you).
+    const follow = { item: null, look: new THREE.Vector3(), saved: null };
+    const ownItems = [];
     let lanterns = null;
 
     function setCameraMode(mode) {
@@ -237,17 +240,82 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     let downX = 0, downY = 0;
 
     let dragging = false, lastX = 0;
+
+    // Water: tap for a single drop; press and hold, then drag, to trail a
+    // hand through the water (a plain drag still looks around).
+    const RIPPLE_HALF = 31;
+    const stir = { timer: 0, active: false, last: new THREE.Vector3(), lastTime: 0, speed: 0 };
+    function waterPoint(clientX, clientY, out) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+        raycaster.setFromCamera(ndc, camera);
+        if (!raycaster.ray.intersectPlane(waterPlane, out)) return false;
+        if (out.distanceTo(camera.position) > 45) return false;
+        return Math.abs(out.x - RIPPLE_CENTER.x) < RIPPLE_HALF && Math.abs(out.z - RIPPLE_CENTER.y) < RIPPLE_HALF
+            && out.z < shoreZ(out.x) - 0.5;
+    }
+    function endStir() {
+        clearTimeout(stir.timer);
+        stir.timer = 0;
+        if (stir.active) {
+            stir.active = false;
+            setStir(0);
+            controls.enabled = !maker.active && !follow.item;
+        }
+    }
+
     const onPointerDown = (e) => {
         downX = lastX = e.clientX; downY = e.clientY;
         dragging = maker.active && !maker.releasing;
+        if (follow.item) { stopFollow(); return; } // any touch ends the chase cam
+        if (maker.active) return;
+        if (waterPoint(e.clientX, e.clientY, hit)) {
+            const start = hit.clone();
+            stir.timer = setTimeout(() => {
+                stir.timer = 0;
+                stir.active = true;
+                controls.enabled = false;
+                stir.last.copy(start);
+                stir.lastTime = performance.now();
+                stir.speed = 0;
+                water.ripples.addDrop(start.x, start.z, 0.16, 0.05);
+                playPlip(0.5);
+            }, 260);
+        }
     };
     const onPointerMove = (e) => {
+        if (stir.timer && Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
+            clearTimeout(stir.timer); // moved early: it is a look-around drag
+            stir.timer = 0;
+        }
+        if (stir.active) {
+            if (!waterPoint(e.clientX, e.clientY, hit)) return;
+            const now = performance.now();
+            const dtMs = Math.max(8, now - stir.lastTime);
+            const dist = hit.distanceTo(stir.last);
+            stir.speed = THREE.MathUtils.lerp(stir.speed, dist / (dtMs / 1000), 0.3);
+            const steps = Math.min(20, Math.ceil(dist / 0.2));
+            const strength = THREE.MathUtils.clamp(0.006 + stir.speed * 0.006, 0.006, 0.035);
+            for (let k = 1; k <= steps; k++) {
+                const t = k / steps;
+                water.ripples.addDrop(
+                    THREE.MathUtils.lerp(stir.last.x, hit.x, t),
+                    THREE.MathUtils.lerp(stir.last.z, hit.z, t), 0.13, strength);
+            }
+            setStir(stir.speed / 3);
+            if (Math.random() < Math.min(0.5, stir.speed * (dtMs / 1000) * 2)) playPlip(0.2 + Math.random() * 0.2);
+            stir.last.copy(hit);
+            stir.lastTime = now;
+            return;
+        }
         if (!dragging) return;
         hero.yaw += (e.clientX - lastX) * 0.012;
         lastX = e.clientX;
     };
     const onPointerUp = (e) => {
         dragging = false;
+        if (stir.active) { endStir(); return; }
+        endStir();
         if (maker.active) return;
         if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // it was a drag
         const rect = renderer.domElement.getBoundingClientRect();
@@ -258,17 +326,16 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
             onLanternClick?.(item.wish);
             return;
         }
-        // Touch the water.
-        ndc.set((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);
-        raycaster.setFromCamera(ndc, camera);
-        if (raycaster.ray.intersectPlane(waterPlane, hit) && hit.distanceTo(camera.position) < 30) {
-            water.ripples.addDrop(hit.x, hit.z, 0.22, 0.07);
-            playPlip(0.6);
+        // Touch the water: one drop.
+        if (waterPoint(e.clientX, e.clientY, hit)) {
+            water.ripples.addDrop(hit.x, hit.z, 0.2, 0.08);
+            playPlip(0.7);
         }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointercancel', endStir);
 
     // --- Wishes --------------------------------------------------------------
     const scheduled = []; // [timeLeft, fn]
@@ -291,7 +358,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
             // always over open water, never on the pier or the shore
             if (pos.z > -4.5 || cameraMode === 'free') pos.set(THREE.MathUtils.clamp(fwd.x * 2, -0.8, 0.8), 0, -6.5);
             pos.y = 0.02;
-            lanterns.add(wish, { position: pos, fadeIn: 0.6, own: true, style: wish.style });
+            rememberOwn(lanterns.add(wish, { position: pos, fadeIn: 0.6, own: true, style: wish.style }));
             water.ripples.addDrop(pos.x, pos.z, 0.5, 0.12);
             playPlip(1);
             // A few drips as it lifts off.
@@ -372,6 +439,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     }
 
     function enterComposer(style, name) {
+        if (follow.item) { follow.item = null; onFollowChange?.(false); restoreFollowPoseInstantly(); }
         if (maker.active) { hero.setStyle(style, name); return; }
         maker.active = true;
         maker.saved.pos.copy(camera.position);
@@ -393,6 +461,15 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         tweenCamera(pose.pos, pose.look, pose.fov, 1.6, () => { maker.anim = null; });
     }
 
+    function restoreFollowPoseInstantly() {
+        camera.position.copy(follow.saved.pos);
+        controls.target.copy(follow.saved.target);
+        camera.fov = follow.saved.fov;
+        camera.updateProjectionMatrix();
+        controls.enabled = true;
+        controls.update();
+    }
+
     function updateComposer(style, name) {
         if (maker.active && !maker.releasing) hero.setStyle(style, name);
     }
@@ -409,6 +486,80 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
             hero.group.visible = false;
             restoreControls();
         });
+    }
+
+    function followLantern(item) {
+        if (!item || (maker.active && !maker.releasing)) return false;
+        if (maker.releasing) {
+            // take over from the release animation; return to the pre-maker view later
+            follow.saved = { pos: maker.saved.pos.clone(), target: maker.saved.target.clone(), fov: maker.saved.fov };
+            follow.look.copy(maker.look);
+            maker.active = maker.releasing = false;
+            heroLight.intensity = 0;
+        } else if (!follow.item) {
+            follow.saved = { pos: camera.position.clone(), target: controls.target.clone(), fov: camera.fov };
+            currentLook(follow.look);
+        }
+        maker.anim = null;
+        follow.item = item;
+        controls.enabled = false;
+        onFollowChange?.(true);
+        return true;
+    }
+
+    function stopFollow() {
+        if (!follow.item) return;
+        follow.item = null;
+        onFollowChange?.(false);
+        // glide back to where you were
+        maker.saved.pos.copy(follow.saved.pos);
+        maker.saved.target.copy(follow.saved.target);
+        maker.saved.fov = follow.saved.fov;
+        maker.look.copy(follow.look);
+        const back = follow.saved.target.clone();
+        if (back.distanceTo(follow.saved.pos) < 1) {
+            back.sub(follow.saved.pos).normalize().multiplyScalar(4).add(follow.saved.pos);
+        }
+        tweenCamera(follow.saved.pos, back, follow.saved.fov, 1.6, restoreControls);
+    }
+
+    function followOwn() {
+        const item = ownItems[ownItems.length - 1];
+        return item ? followLantern(item) : false;
+    }
+
+    /** A lantern someone shared with you: it rises in front of you. */
+    function addFeatured(wish) {
+        let item = wish._id ? lanterns.findByWishId(wish._id) : null;
+        if (!item) {
+            const pos = new THREE.Vector3((Math.random() - 0.5) * 3, 0.3, -9);
+            item = lanterns.add(wish, { position: pos, fadeIn: 2, style: wish.style });
+            item.ceiling = 48;
+            item.home = 70;
+            water.ripples.addDrop(pos.x, pos.z, 0.5, 0.1);
+            playPlip(1);
+        }
+        scheduled.push([1.2, () => followLantern(item)]);
+        return item;
+    }
+
+    /** One of your earlier lanterns (after a reload): floating somewhere in view. */
+    function addMine(wish) {
+        let item = wish._id ? lanterns.findByWishId(wish._id) : null;
+        if (!item) {
+            const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.2;
+            const r = 40 + Math.random() * 80;
+            const pos = new THREE.Vector3(EYE.x + Math.cos(a) * r, 25 + Math.random() * 50, EYE.z + Math.sin(a) * r);
+            item = lanterns.add(wish, { position: pos, fadeIn: 3, own: true, style: wish.style });
+            item.age = 20;
+        }
+        rememberOwn(item);
+        return item;
+    }
+
+    function rememberOwn(item) {
+        ownItems.push(item);
+        if (ownItems.length > 10) ownItems.shift();
     }
 
     function releaseComposer(wish) {
@@ -444,6 +595,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
                 item.age = 1.2;
                 item.spin *= 0.5;
                 maker.pending = item;
+                rememberOwn(item);
                 hero.group.visible = false;
                 camStart = { pos: camera.position.clone(), look: maker.look.clone(), fov: camera.fov };
                 followFrom.copy(maker.look);
@@ -475,6 +627,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         };
     }
     const _tmp = new THREE.Vector3();
+    const _tmp2 = new THREE.Vector3();
+    const _tmp3 = new THREE.Vector3();
 
     // --- Loop ----------------------------------------------------------------
     const timer = new THREE.Timer();
@@ -498,7 +652,20 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         const dt = Math.min(timer.getDelta(), 0.1);
         elapsed += dt;
 
-        if (maker.anim) {
+        if (follow.item) {
+            // chase from the viewer's side, a little below, so the lake stays in view
+            const it = follow.item;
+            const target = _tmp.copy(it.pos);
+            target.y += 0.6 * it.scale;
+            const away = _tmp2.set(EYE.x - target.x, 0, EYE.z - target.z);
+            if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
+            away.normalize().multiplyScalar(9);
+            const desired = _tmp3.copy(target).add(away);
+            desired.y = Math.max(1.2, target.y - 2.5);
+            camera.position.lerp(desired, 1 - Math.exp(-dt * 1.5));
+            follow.look.lerp(target, 1 - Math.exp(-dt * 4));
+            camera.lookAt(follow.look);
+        } else if (maker.anim) {
             if (maker.anim(dt) === false && !maker.active) maker.anim = null;
         } else if (!maker.active) {
             controls.update();
@@ -569,7 +736,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
     frame();
 
     // Debug handle for development only (stripped from production builds).
-    if (import.meta.env.DEV) window.__gwl = { renderer, scene, camera, water, lanterns, hero, controls, addWish, enterComposer, releaseComposer, cancelComposer };
+    if (import.meta.env.DEV) window.__gwl = { renderer, scene, camera, water, lanterns, hero, controls, addWish, enterComposer, releaseComposer, cancelComposer, followOwn, stopFollow, addFeatured };
 
     // --- Resize & cleanup ----------------------------------------------------
     const onResize = () => {
@@ -590,6 +757,9 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
         renderer.domElement.removeEventListener('pointermove', onPointerMove);
+        renderer.domElement.removeEventListener('pointercancel', endStir);
+        clearTimeout(stir.timer);
+        setStir(0);
         controls.dispose();
         sky.dispose();
         hills.dispose();
@@ -611,5 +781,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         renderer.domElement.remove();
     }
 
-    return { addWish, resetWishes, setCameraMode, enterComposer, updateComposer, cancelComposer, releaseComposer, dispose };
+    return {
+        addWish, resetWishes, setCameraMode, enterComposer, updateComposer, cancelComposer, releaseComposer,
+        followOwn, stopFollow, addFeatured, addMine, hasOwn: () => ownItems.length > 0, dispose,
+    };
 }

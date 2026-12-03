@@ -248,21 +248,71 @@ export function updateSoundSettings(patch) {
 }
 
 /** A small water drop sound (lantern lifting off the lake). */
+/**
+ * A water droplet. Real drops "bloop" because a tiny air bubble trapped by
+ * the impact rings at a pitch that rises as the bubble shrinks (Minnaert
+ * resonance); a short splash of noise comes first.
+ */
 export function playPlip(strength = 1) {
     if (!ctx || !settings.enabled) return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + 0.005;
+    // splash
+    const splash = ctx.createBufferSource();
+    splash.buffer = dropNoise || (dropNoise = noiseBuffer(0.12));
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.value = 2500 + Math.random() * 2000;
+    hp.Q.value = 0.8;
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.05 * strength, t);
+    sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    splash.connect(hp).connect(sg).connect(master);
+    splash.start(t);
+    splash.stop(t + 0.1);
+    // bubble
+    const f0 = (450 + Math.random() * 700) / Math.max(0.5, Math.sqrt(strength));
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(1400, t);
-    osc.frequency.exponentialRampToValueAtTime(380, t + 0.09);
+    osc.frequency.setValueAtTime(f0, t + 0.008);
+    osc.frequency.exponentialRampToValueAtTime(f0 * (2.0 + Math.random()), t + 0.07);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.05 * strength, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    g.gain.linearRampToValueAtTime(0.06 * strength, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09 + 0.05 * strength);
     osc.connect(g).connect(master);
     g.connect(reverb);
     osc.start(t);
     osc.stop(t + 0.2);
+}
+let dropNoise = null;
+
+// Hand moving through water: a swishing noise loop whose loudness and
+// brightness follow the hand speed, plus bubbles (called by the scene).
+let stir = null;
+export function setStir(level) {
+    if (!ctx || !settings.enabled) return;
+    if (!stir) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer(3);
+        src.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 0.9;
+        bp.frequency.value = 500;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 2200;
+        const gain = ctx.createGain();
+        gain.gain.value = 0;
+        src.connect(bp).connect(lp).connect(gain).connect(master);
+        gain.connect(reverb);
+        src.start();
+        stir = { bp, gain };
+    }
+    const t = ctx.currentTime;
+    const l = Math.min(1, Math.max(0, level));
+    stir.gain.gain.setTargetAtTime(0.09 * l, t, 0.08);
+    stir.bp.frequency.setTargetAtTime(350 + 900 * l, t, 0.1);
 }
 
 /** Distant firework: a soft low thump arriving after `delay` seconds. */

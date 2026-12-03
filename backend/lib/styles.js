@@ -2,7 +2,7 @@
 // Anything not in these lists is replaced by the default (first entry).
 
 const STYLE_OPTIONS = {
-    shape: ['classic', 'lotus', 'orb', 'star', 'heart'],
+    shape: ['classic', 'lotus', 'orb', 'star', 'heart', 'twin'],
     paper: ['amber', 'ivory', 'peach', 'gold', 'rose', 'crimson', 'jade', 'sky', 'lilac', 'midnight'],
     pattern: ['none', 'mandala', 'stars', 'waves', 'hearts', 'blossoms', 'rangoli'],
     flame: ['warm', 'golden', 'rose', 'spirit', 'emerald', 'violet'],

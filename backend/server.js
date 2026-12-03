@@ -138,6 +138,22 @@ app.get('/api/wishes', requireAdmin, async (req, res) => {
     }
 });
 
+// Public: one wish by id (share links, "find my lantern"). Every wish is
+// already visible to everyone in the sky, so this exposes nothing new.
+app.get('/api/wishes/:id', async (req, res) => {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({ error: "Invalid lantern id." });
+    }
+    try {
+        const wish = await Wish.findById(id).select('message author style createdAt').lean();
+        if (!wish) return res.status(404).json({ error: "Lantern not found." });
+        res.json(wish);
+    } catch (error) {
+        res.status(500).json({ error: "Failed to fetch the lantern." });
+    }
+});
+
 // 2. Bulk Delete Route
 app.delete('/api/wishes/bulk', requireAdmin, async (req, res) => {
     const { ids } = req.body || {};

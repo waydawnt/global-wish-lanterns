@@ -3,7 +3,7 @@ import { SHAPES, PAPERS, PATTERNS, FLAMES, randomStyle } from '../lanternStyles'
 
 const sameStyle = (a, b) => a.shape === b.shape && a.paper === b.paper && a.pattern === b.pattern && a.flame === b.flame;
 
-const SHAPE_ICONS = { classic: '🏮', lotus: '🪷', orb: '◯', star: '☆', heart: '♡' };
+const SHAPE_ICONS = { classic: '🏮', lotus: '🪷', orb: '◯', star: '☆', heart: '♡', twin: '💞' };
 
 function Swatches({ label, options, value, onChange }) {
     return (
@@ -54,7 +54,7 @@ function Chips({ label, options, value, onChange, icons }) {
  * The lantern maker panel. The lantern itself is rendered in the 3D scene
  * (standing on the pier); this panel only edits its style and the wish.
  */
-export default function LanternMaker({ style, onStyle, author, onAuthor, message, onMessage, error, onRelease, onClose, festival }) {
+export default function LanternMaker({ style, onStyle, author, onAuthor, message, onMessage, error, onRelease, onClose, festival, together, onTogether, partner, onPartner }) {
     const messageRef = useRef(null);
     useEffect(() => { messageRef.current?.focus({ preventScroll: true }); }, []);
     useEffect(() => {
@@ -85,14 +85,34 @@ export default function LanternMaker({ style, onStyle, author, onAuthor, message
                 value={message}
                 onChange={(e) => onMessage(e.target.value)}
             />
-            <input
-                className="maker-author"
-                type="text"
-                maxLength={24}
-                placeholder="Your name (written on the lantern)"
-                value={author}
-                onChange={(e) => onAuthor(e.target.value)}
-            />
+            <div className="maker-names">
+                <input
+                    className="maker-author"
+                    type="text"
+                    maxLength={together ? 18 : 24}
+                    placeholder={together ? 'Your name' : 'Your name (written on the lantern)'}
+                    value={author}
+                    onChange={(e) => onAuthor(e.target.value)}
+                />
+                {together && (
+                    <input
+                        className="maker-author"
+                        type="text"
+                        maxLength={18}
+                        placeholder="Their name"
+                        value={partner}
+                        onChange={(e) => onPartner(e.target.value)}
+                    />
+                )}
+            </div>
+            <button
+                type="button"
+                className={`chip together-chip ${together ? 'selected' : ''}`}
+                aria-pressed={together}
+                onClick={() => onTogether(!together)}
+            >
+                💞 {together ? 'Together: tied with a red thread' : 'Release together (couples)'}
+            </button>
 
             {festival && (
                 <div className="maker-row">

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { HashRouter as Router, Routes, Route } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { API_URL } from './config';
-import { attachSocket, markSent } from './wishStore';
+import { attachSocket, markSent, subscribe } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
 import { initAmbience, getSoundSettings, updateSoundSettings } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
@@ -32,6 +32,30 @@ const COOLDOWN_MS = 30 * 1000; // matches the server
 
 function getSavedStyle() {
     try { return normalizeStyle(JSON.parse(localStorage.getItem(STYLE_KEY))); } catch { return { ...DEFAULT_STYLE }; }
+}
+
+const MINE_KEY = 'gwl-mine';
+function getMine() {
+    try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch { return []; }
+}
+function saveMine(id) {
+    const list = getMine().filter(x => x !== id);
+    list.push(id);
+    try { localStorage.setItem(MINE_KEY, JSON.stringify(list.slice(-20))); } catch { /* ignore */ }
+}
+function shareLink(id) {
+    return `${window.location.origin}${window.location.pathname}?w=${id}`;
+}
+function sharedLanternId() {
+    try {
+        const id = new URLSearchParams(window.location.search).get('w');
+        return id && /^[a-f0-9]{24}$/i.test(id) ? id : null;
+    } catch { return null; }
+}
+async function fetchWish(id) {
+    const res = await fetch(`${API_URL}/api/wishes/${id}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { ...(await res.json()), _id: id };
 }
 
 function makeNonce() {
@@ -119,6 +143,11 @@ function MainWorld() {
     const [makerError, setMakerError] = useState('');
     const [toast, setToast] = useState('');
     const worldApi = useRef(null);
+    const [together, setTogether] = useState(false);
+    const [partner, setPartner] = useState('');
+    const [following, setFollowing] = useState(false);
+    const [hasOwn, setHasOwn] = useState(() => getMine().length > 0);
+    const [lastOwnId, setLastOwnId] = useState(() => getMine().slice(-1)[0] || null);
     const lastRelease = useRef(0);
     const toastTimer = useRef(0);
 
@@ -146,12 +175,93 @@ function MainWorld() {
         };
     }, [showToast]);
 
+    // Remember your own lanterns (by id) so you can find and share them later.
+    useEffect(() => subscribe((event) => {
+        if (event.type === 'add' && event.own && event.wish?._id) {
+            saveMine(event.wish._id);
+            setLastOwnId(event.wish._id);
+        }
+    }), []);
+
+    // Once the scene is up: bring back your recent lanterns, and if this page
+    // was opened from a shared link, release that lantern in front of you.
+    useEffect(() => {
+        if (isLoading) return;
+        let cancelled = false;
+        (async () => {
+            for (const id of getMine().slice(-3)) {
+                try {
+                    const wish = await fetchWish(id);
+                    if (!cancelled) worldApi.current?.addMine(wish);
+                } catch { /* deleted or offline: skip */ }
+            }
+            const shared = sharedLanternId();
+            if (shared) {
+                try {
+                    const wish = await fetchWish(shared);
+                    if (cancelled) return;
+                    worldApi.current?.addFeatured(wish);
+                    showToast(`A lantern from ${wish.author || 'someone'} 🏮 Tap it to read their wish.`);
+                } catch {
+                    showToast('That lantern could not be found.');
+                }
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [isLoading, tier, showToast]);
+
+    // Esc stops following a lantern.
+    useEffect(() => {
+        if (!following) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') worldApi.current?.stopFollow(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [following]);
+
+    const names = (a = author, p = partner, t = together) => (t ? { name: a, partner: p } : a);
+
+    const toggleFollow = () => {
+        if (following) worldApi.current?.stopFollow();
+        else if (!worldApi.current?.followOwn()) {
+            showToast(making ? 'Release your lantern first, then you can follow it.' : 'Your lantern is just lifting off. Try again in a moment.');
+        }
+    };
+
+    const share = async () => {
+        if (!lastOwnId) return;
+        const url = shareLink(lastOwnId);
+        try {
+            if (navigator.share) {
+                await navigator.share({ title: 'A lantern for you', text: 'I released a lantern for you 🏮', url });
+            } else {
+                await navigator.clipboard.writeText(url);
+                showToast('Link copied: send it so they can watch your lantern rise.');
+            }
+        } catch { /* share sheet dismissed */ }
+    };
+
     // --- Lantern maker: the lantern waits on the pier while you design it.
     const openMaker = () => {
         setMakerError('');
         setSelectedWish(null);
         setMaking(true);
-        worldApi.current?.enterComposer(style, author);
+        worldApi.current?.enterComposer(style, names());
+    };
+
+    const toggleTogether = (on) => {
+        setTogether(on);
+        let next = style;
+        if (on && style.shape !== 'twin') next = { ...style, shape: 'twin' };
+        if (next !== style) {
+            setStyle(next);
+            try { localStorage.setItem(STYLE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+        }
+        worldApi.current?.updateComposer(next, names(author, partner, on));
+    };
+
+    const changePartner = (p) => {
+        setPartner(p);
+        worldApi.current?.updateComposer(style, names(author, p));
     };
 
     const closeMaker = useCallback(() => {
@@ -162,12 +272,12 @@ function MainWorld() {
     const changeStyle = (next) => {
         setStyle(next);
         try { localStorage.setItem(STYLE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-        worldApi.current?.updateComposer(next, author);
+        worldApi.current?.updateComposer(next, names());
     };
 
     const changeAuthor = (name) => {
         setAuthor(name);
-        worldApi.current?.updateComposer(style, name);
+        worldApi.current?.updateComposer(style, names(name));
     };
 
     const release = () => {
@@ -183,12 +293,15 @@ function MainWorld() {
         }
         lastRelease.current = Date.now();
         const nonce = makeNonce();
-        const name = author.trim() || 'Anonymous';
+        const a = author.trim();
+        const p = together ? partner.trim() : '';
+        const name = (a && p ? `${a} & ${p}` : a || p || 'Anonymous').slice(0, 40);
         markSent(text, nonce);
         socket.emit('send_wish', { message: text, author: name, style, nonce });
         worldApi.current?.releaseComposer({ message: text, author: name, style, createdAt: new Date().toISOString() });
         setMaking(false);
         setMessage('');
+        setHasOwn(true);
     };
 
     const changeQuality = (pref) => {
@@ -223,6 +336,7 @@ function MainWorld() {
                     onLanternClick={handleLanternClick}
                     onLoaded={handleLoaded}
                     onStats={setStats}
+                    onFollowChange={setFollowing}
                     apiRef={worldApi}
                 />
             </Suspense>
@@ -241,9 +355,23 @@ function MainWorld() {
                     </div>
 
                     {!making && (
-                        <button className="make-wish-btn" onClick={openMaker}>
-                            <span aria-hidden="true">🏮</span> Make a wish
-                        </button>
+                        <div className="bottom-bar">
+                            {!following && (
+                                <button className="make-wish-btn" onClick={openMaker}>
+                                    <span aria-hidden="true">🏮</span> Make a wish
+                                </button>
+                            )}
+                            {hasOwn && (
+                                <div className="own-actions">
+                                    <button className={`chip-btn ${following ? 'on' : ''}`} onClick={toggleFollow}>
+                                        {following ? '✕ Stop following' : '🏮 Follow my lantern'}
+                                    </button>
+                                    {lastOwnId && !following && (
+                                        <button className="chip-btn" onClick={share}>🔗 Share</button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
                     )}
                 </div>
             )}
@@ -272,6 +400,10 @@ function MainWorld() {
                     onRelease={release}
                     onClose={closeMaker}
                     festival={festival}
+                    together={together}
+                    onTogether={toggleTogether}
+                    partner={partner}
+                    onPartner={changePartner}
                 />
             )}
 

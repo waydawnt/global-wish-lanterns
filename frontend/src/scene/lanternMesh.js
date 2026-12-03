@@ -14,6 +14,8 @@ export const SHAPE_DEFS = {
     orb: { flameY: 0.42, ribs: 10, hoop: 1, crown: 0, flat: 0, repeat: 6 },
     star: { flameY: 0.60, ribs: 0, hoop: 0, crown: 0, flat: 1, repeat: 5 },
     heart: { flameY: 0.55, ribs: 0, hoop: 0, crown: 0, flat: 1, repeat: 5 },
+    // two lanterns tied by a red thread (for couples)
+    twin: { flameY: 0.11, ribs: 8, hoop: 1, crown: 1, flat: 0, repeat: 6, twin: 1 },
 };
 
 // ---------------------------------------------------------------- geometry
@@ -143,6 +145,35 @@ function heartGeometry() {
     return extruded(s, 0.12, 0.15);
 }
 
+export const TWIN_OFFSET = 0.42;
+const TWIN_SCALE = 0.8;
+
+function twinGeometry(seg) {
+    // Two classic lanterns side by side ...
+    const parts = [-1, 1].map(side => {
+        const g = classicGeometry(seg);
+        g.scale(TWIN_SCALE, TWIN_SCALE, TWIN_SCALE);
+        g.translate(side * TWIN_OFFSET, 0, 0);
+        return g.toNonIndexed();
+    });
+    // ... joined at their bottom hoops by a sagging red thread.
+    const inner = 0.3 * TWIN_SCALE;
+    const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-(TWIN_OFFSET - inner), 0.02, 0),
+        new THREE.Vector3(0, -0.07, 0.01),
+        new THREE.Vector3(TWIN_OFFSET - inner, 0.02, 0),
+    ]);
+    const thread = new THREE.TubeGeometry(curve, 16, 0.016, 6, false);
+    thread.deleteAttribute('uv');
+    const threadNI = thread.index ? thread.toNonIndexed() : thread;
+    const part = (g, v) => g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(v), 1));
+    parts.forEach(g => part(g, 0));
+    part(threadNI, 1);
+    const merged = mergeGeometries([...parts, threadNI], false);
+    [...parts, thread, threadNI].forEach(g => g.dispose());
+    return merged;
+}
+
 const geometryCache = new Map();
 export function getShapeGeometry(shape, radialSegments) {
     const key = `${shape}:${radialSegments}`;
@@ -153,7 +184,11 @@ export function getShapeGeometry(shape, radialSegments) {
             case 'orb': g = orbGeometry(radialSegments); break;
             case 'star': g = starGeometry(); break;
             case 'heart': g = heartGeometry(); break;
+            case 'twin': g = twinGeometry(radialSegments); break;
             default: g = classicGeometry(radialSegments);
+        }
+        if (!g.attributes.aPart) {
+            g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count), 1));
         }
         geometryCache.set(key, g);
     }
@@ -188,10 +223,13 @@ varying vec3 vFlame;
 varying vec3 vSeed;
 varying float vFar;
 varying float vDist;
+attribute float aPart;
+varying float vPart;
 ${MIN_SIZE_GLSL}
 #include <fog_pars_vertex>
 void main() {
     vLocal = position;
+    vPart = aPart;
     vTint = aTint;
     vFlame = aFlame;
     vSeed = aSeed;
@@ -218,7 +256,9 @@ uniform float uLit;            // 0 = unlit paper, 1 = burning
 uniform vec3 uAmbient;         // light on unlit paper
 uniform sampler2D uNameMap;
 uniform float uHasName;
+uniform float uTwin;
 varying vec3 vLocal;
+varying float vPart;
 varying vec3 vTint;
 varying vec3 vFlame;
 varying vec3 vSeed;
@@ -279,34 +319,42 @@ float inkPattern(float id, vec2 uv) {
 
 void main() {
     float h = vLocal.y / ${LANTERN_HEIGHT.toFixed(2)};
-    float around = atan(vLocal.z, vLocal.x) / 6.2831853 + 0.5;
+    // twin: each lantern has its own axis at x = ±offset
+    float side = vLocal.x < 0.0 ? -1.0 : 1.0;
+    vec3 axisP = vLocal - vec3(side * 0.42 * uTwin, 0.0, 0.0);
+    float around = atan(axisP.z, axisP.x) / 6.2831853 + 0.5;
 
     float flick = 0.82 + 0.18 * vnoise(vec3(uTime * 6.0, vSeed.x * 50.0, 0.0))
                        + 0.06 * sin(uTime * 23.0 + vSeed.x * 90.0);
 
-    float d = length(vLocal - vec3(0.0, uFlameY, 0.0));
+    float d = length(axisP - vec3(0.0, uFlameY, 0.0));
     float light = 1.0 / (1.0 + d * d * 3.2);
 
     float fibre = 0.9 + 0.1 * vnoise(vLocal * vec3(26.0, 9.0, 26.0) + vSeed.x * 10.0);
 
     float rib = 1.0;
+    float h1 = uTwin > 0.5 ? vLocal.y / 0.960 : h;
     if (uRibs > 0.5) {
         float a = around * uRibs;
         rib = 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.05, abs(fract(a) - 0.5) - 0.44));
     }
-    float hoop = mix(1.0, mix(0.25, 1.0, smoothstep(0.02, 0.05, h)), uHoop);
-    float crown = mix(1.0, mix(1.0, 0.55, smoothstep(0.85, 1.0, h)), uCrown);
+    float hoop = mix(1.0, mix(0.25, 1.0, smoothstep(0.02, 0.05, h1)), uHoop);
+    float crown = mix(1.0, mix(1.0, 0.55, smoothstep(0.85, 1.0, h1)), uCrown);
 
     // Pattern coordinates: around the body for round shapes, planar for flat ones.
-    vec2 puv = uFlat > 0.5 ? vLocal.xy * 2.6 + 0.5 : vec2(around * uRepeat, h * 3.0);
+    vec2 puv = uFlat > 0.5 ? vLocal.xy * 2.6 + 0.5 : vec2(around * uRepeat, h1 * 3.0);
     float ink = inkPattern(vSeed.z, puv);
 
     // Name brushed onto the front of the paper (own lantern only).
     if (uHasName > 0.5) {
+        // twin: one name per lantern (left half / right half of the texture)
         vec2 nuv = uFlat > 0.5
             ? vec2(vLocal.x * 0.85 + 0.5, (vLocal.y - 0.62) * 1.7 + 0.5)
-            : vec2((0.75 - around) * 3.0 + 0.5, (h - 0.55) * 2.4 + 0.5);
+            : uTwin > 0.5
+                ? vec2(((0.75 - around) * 3.0 + 0.5) * 0.5 + (side > 0.0 ? 0.5 : 0.0), (h1 - 0.55) * 2.4 + 0.5)
+                : vec2((0.75 - around) * 3.0 + 0.5, (h - 0.55) * 2.4 + 0.5);
         bool front = uFlat > 0.5 ? vLocal.z > 0.0 : true;
+        if (uTwin > 0.5 && abs((0.75 - around) * 3.0) > 0.5) front = false;
         if (front && all(greaterThan(nuv, vec2(0.0))) && all(lessThan(nuv, vec2(1.0)))) {
             // clear the pattern in a soft band behind the name so it reads
             float band = smoothstep(0.0, 0.12, nuv.y) * smoothstep(1.0, 0.88, nuv.y)
@@ -331,7 +379,10 @@ void main() {
     float topLight = 0.35 + 0.9 * smoothstep(0.0, 1.0, h);
     vec3 unlit = vTint * uAmbient * topLight * fibre * rib * (1.0 - 0.6 * ink);
 
-    gl_FragColor = vec4(mix(unlit, lit, uLit), 1.0);
+    vec3 col = mix(unlit, lit, uLit);
+    // the red thread between twin lanterns glows softly in their light
+    if (vPart > 0.5) col = vec3(0.9, 0.05, 0.08) * mix(0.25, 1.6 * flick, uLit) * mix(0.5, 1.0, smoothstep(3.0, 28.0, vDist));
+    gl_FragColor = vec4(col, 1.0);
     #include <fog_fragment>
 }
 `;
@@ -393,6 +444,7 @@ export function createLanternMaterials(shape, shared, { hero = false } = {}) {
         uAmbient: { value: new THREE.Color(0.10, 0.07, 0.05) },
         uNameMap: { value: null },
         uHasName: { value: 0 },
+        uTwin: { value: def.twin || 0 },
     };
     const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...shared, ...own };
     const shell = new THREE.ShaderMaterial({
@@ -412,11 +464,19 @@ export function createLanternMaterials(shape, shared, { hero = false } = {}) {
     return { shell, flame, uniforms };
 }
 
-let flameGeometry = null;
-export function getFlameGeometry() {
-    if (!flameGeometry) {
-        flameGeometry = new THREE.SphereGeometry(0.06, 8, 6);
-        flameGeometry.scale(1, 1.6, 1);
+const flameGeometries = {};
+export function getFlameGeometry(shape = 'classic') {
+    const key = shape === 'twin' ? 'twin' : 'single';
+    if (!flameGeometries[key]) {
+        const one = () => { const g = new THREE.SphereGeometry(0.06, 8, 6); g.scale(1, 1.6, 1); return g; };
+        if (key === 'twin') {
+            const a = one(); a.translate(-TWIN_OFFSET, 0, 0);
+            const b = one(); b.translate(TWIN_OFFSET, 0, 0);
+            flameGeometries[key] = mergeGeometries([a, b], false);
+            a.dispose(); b.dispose();
+        } else {
+            flameGeometries[key] = one();
+        }
     }
-    return flameGeometry;
+    return flameGeometries[key];
 }
