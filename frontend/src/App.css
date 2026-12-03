@@ -7,6 +7,11 @@
   padding: 0;
 }
 
+html, body {
+  /* no pull-to-refresh / page bounce: touches only move the camera */
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   overflow: hidden; /* Prevents scrollbars from appearing when the 3D canvas loads */
@@ -16,9 +21,18 @@ body {
 }
 
 .App {
-  width: 100vw;
+  /* Fill only the VISIBLE area. 100vh on mobile Chrome is the height with
+     its toolbars hidden, so the bottom of the page (the "Make a wish"
+     button) ended up under Chrome's bottom bar (Home / Gemini / tabs). */
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100vh;
-  position: relative;
+  height: 100dvh;
+}
+
+.App canvas {
+  touch-action: none; /* drags look around instead of scrolling the page */
 }
 
 /* =========================================
@@ -144,6 +158,7 @@ body {
   text-align: center;
   box-shadow: 0 0 40px rgba(255, 170, 0, 0.2), inset 0 0 20px rgba(0,0,0,0.8);
   max-height: 80vh;
+  max-height: 80dvh;
   overflow-y: auto;
 }
 
@@ -370,6 +385,7 @@ body {
   transform: translateY(-50%);
   width: 340px;
   max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
   overflow-y: auto;
   z-index: 20;
   display: flex;
@@ -495,6 +511,8 @@ body {
     left: 0;
     width: auto;
     max-height: 52vh;
+    max-height: 52dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     transform: none;
     border-radius: 18px 18px 0 0;
     animation: maker-up 0.45s ease both;
@@ -526,7 +544,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  margin-bottom: 30px;
+  margin-bottom: calc(30px + env(safe-area-inset-bottom, 0px));
   pointer-events: auto;
 }
 .bottom-bar .make-wish-btn { margin-bottom: 0; }
