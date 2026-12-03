@@ -12,7 +12,7 @@ import { createHills } from './hills.js';
 import { LanternSystem, HeroLantern } from './lanterns.js';
 import { LabelPool } from './labels.js';
 import { createFireflies } from './fireflies.js';
-import { playPlip, setStir } from '../ambience.js';
+import { playPlip } from '../ambience.js';
 import { createTerrain, shoreZ } from './terrain.js';
 import { createStructures } from './structures.js';
 import { createVegetation } from './vegetation.js';
@@ -241,10 +241,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     let dragging = false, lastX = 0;
 
-    // Water: tap for a single drop; press and hold, then drag, to trail a
-    // hand through the water (a plain drag still looks around).
+    // Water: tap for a single drop.
     const RIPPLE_HALF = 31;
-    const stir = { timer: 0, active: false, last: new THREE.Vector3(), lastTime: 0, speed: 0 };
     function waterPoint(clientX, clientY, out) {
         const rect = renderer.domElement.getBoundingClientRect();
         ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -254,68 +252,19 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         return Math.abs(out.x - RIPPLE_CENTER.x) < RIPPLE_HALF && Math.abs(out.z - RIPPLE_CENTER.y) < RIPPLE_HALF
             && out.z < shoreZ(out.x) - 0.5;
     }
-    function endStir() {
-        clearTimeout(stir.timer);
-        stir.timer = 0;
-        if (stir.active) {
-            stir.active = false;
-            setStir(0);
-            controls.enabled = !maker.active && !follow.item;
-        }
-    }
 
     const onPointerDown = (e) => {
         downX = lastX = e.clientX; downY = e.clientY;
         dragging = maker.active && !maker.releasing;
-        if (follow.item) { stopFollow(); return; } // any touch ends the chase cam
-        if (maker.active) return;
-        if (waterPoint(e.clientX, e.clientY, hit)) {
-            const start = hit.clone();
-            stir.timer = setTimeout(() => {
-                stir.timer = 0;
-                stir.active = true;
-                controls.enabled = false;
-                stir.last.copy(start);
-                stir.lastTime = performance.now();
-                stir.speed = 0;
-                water.ripples.addDrop(start.x, start.z, 0.16, 0.05);
-                playPlip(0.5);
-            }, 260);
-        }
+        if (follow.item) stopFollow(); // any touch ends the chase cam
     };
     const onPointerMove = (e) => {
-        if (stir.timer && Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
-            clearTimeout(stir.timer); // moved early: it is a look-around drag
-            stir.timer = 0;
-        }
-        if (stir.active) {
-            if (!waterPoint(e.clientX, e.clientY, hit)) return;
-            const now = performance.now();
-            const dtMs = Math.max(8, now - stir.lastTime);
-            const dist = hit.distanceTo(stir.last);
-            stir.speed = THREE.MathUtils.lerp(stir.speed, dist / (dtMs / 1000), 0.3);
-            const steps = Math.min(20, Math.ceil(dist / 0.2));
-            const strength = THREE.MathUtils.clamp(0.006 + stir.speed * 0.006, 0.006, 0.035);
-            for (let k = 1; k <= steps; k++) {
-                const t = k / steps;
-                water.ripples.addDrop(
-                    THREE.MathUtils.lerp(stir.last.x, hit.x, t),
-                    THREE.MathUtils.lerp(stir.last.z, hit.z, t), 0.13, strength);
-            }
-            setStir(stir.speed / 3);
-            if (Math.random() < Math.min(0.5, stir.speed * (dtMs / 1000) * 2)) playPlip(0.2 + Math.random() * 0.2);
-            stir.last.copy(hit);
-            stir.lastTime = now;
-            return;
-        }
         if (!dragging) return;
         hero.yaw += (e.clientX - lastX) * 0.012;
         lastX = e.clientX;
     };
     const onPointerUp = (e) => {
         dragging = false;
-        if (stir.active) { endStir(); return; }
-        endStir();
         if (maker.active) return;
         if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // it was a drag
         const rect = renderer.domElement.getBoundingClientRect();
@@ -335,7 +284,6 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
-    renderer.domElement.addEventListener('pointercancel', endStir);
 
     // --- Wishes --------------------------------------------------------------
     const scheduled = []; // [timeLeft, fn]
@@ -757,9 +705,6 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
         renderer.domElement.removeEventListener('pointermove', onPointerMove);
-        renderer.domElement.removeEventListener('pointercancel', endStir);
-        clearTimeout(stir.timer);
-        setStir(0);
         controls.dispose();
         sky.dispose();
         hills.dispose();

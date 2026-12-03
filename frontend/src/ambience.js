@@ -286,35 +286,6 @@ export function playPlip(strength = 1) {
 }
 let dropNoise = null;
 
-// Hand moving through water: a swishing noise loop whose loudness and
-// brightness follow the hand speed, plus bubbles (called by the scene).
-let stir = null;
-export function setStir(level) {
-    if (!ctx || !settings.enabled) return;
-    if (!stir) {
-        const src = ctx.createBufferSource();
-        src.buffer = noiseBuffer(3);
-        src.loop = true;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.Q.value = 0.9;
-        bp.frequency.value = 500;
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = 2200;
-        const gain = ctx.createGain();
-        gain.gain.value = 0;
-        src.connect(bp).connect(lp).connect(gain).connect(master);
-        gain.connect(reverb);
-        src.start();
-        stir = { bp, gain };
-    }
-    const t = ctx.currentTime;
-    const l = Math.min(1, Math.max(0, level));
-    stir.gain.gain.setTargetAtTime(0.09 * l, t, 0.08);
-    stir.bp.frequency.setTargetAtTime(350 + 900 * l, t, 0.1);
-}
-
 /** Distant firework: a soft low thump arriving after `delay` seconds. */
 export function playBoom(strength = 1, delay = 0) {
     if (!ctx || !settings.enabled) return;
