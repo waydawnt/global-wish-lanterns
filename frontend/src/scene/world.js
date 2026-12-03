@@ -107,7 +107,10 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         deferredMode: null, // camera mode chosen while composing
     };
     // Chase camera following one lantern (yours, or one shared with you).
-    const follow = { item: null, look: new THREE.Vector3(), saved: null };
+    // While following you can orbit around the lantern (drag) and move
+    // closer or further (pinch / mouse wheel); only Stop following ends it.
+    const follow = { item: null, look: new THREE.Vector3(), saved: null, yaw: 0, pitch: -0.28, dist: 9, active: false };
+    const touches = new Map(); // pointerId -> {x, y}, for pinch while following
     const ownItems = [];
     let nightItem = null; // the wish of the night, once set
     let lanterns = null;
@@ -154,6 +157,11 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     // Mouse wheel in shore mode: change field of view like binoculars.
     const onWheel = (e) => {
+        if (follow.item) {
+            e.preventDefault();
+            follow.dist = THREE.MathUtils.clamp(follow.dist * Math.exp(e.deltaY * 0.001), 3, 40);
+            return;
+        }
         if (cameraMode !== 'shore') return;
         e.preventDefault();
         camera.fov = THREE.MathUtils.clamp(camera.fov + e.deltaY * 0.02, 22, 70);
@@ -263,7 +271,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const ndc = new THREE.Vector2();
     const waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hit = new THREE.Vector3();
-    let downX = 0, downY = 0;
+    let downX = 0, downY = 0, lastY = 0;
 
     let dragging = false, lastX = 0;
 
@@ -281,16 +289,38 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     const onPointerDown = (e) => {
         if (intro) { intro = null; } // the viewer takes over
-        downX = lastX = e.clientX; downY = e.clientY;
+        downX = lastX = e.clientX; downY = lastY = e.clientY;
         dragging = maker.active && !maker.releasing;
-        if (follow.item) stopFollow(); // any touch ends the chase cam
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        follow.active = !!follow.item;
+    };
+    const pinchSpan = () => {
+        const [a, b] = [...touches.values()];
+        return Math.hypot(a.x - b.x, a.y - b.y);
     };
     const onPointerMove = (e) => {
+        if (follow.item && follow.active && touches.has(e.pointerId)) {
+            if (touches.size >= 2) {
+                const before = pinchSpan();
+                touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                const after = pinchSpan();
+                if (before > 10 && after > 10) follow.dist = THREE.MathUtils.clamp(follow.dist * before / after, 3, 40);
+                return;
+            }
+            touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            follow.yaw -= (e.clientX - lastX) * 0.008;
+            follow.pitch = THREE.MathUtils.clamp(follow.pitch + (e.clientY - lastY) * 0.006, -1.0, 1.2);
+            lastX = e.clientX; lastY = e.clientY;
+            return;
+        }
         if (!dragging) return;
         hero.yaw += (e.clientX - lastX) * 0.012;
         lastX = e.clientX;
     };
     const onPointerUp = (e) => {
+        touches.delete(e.pointerId);
+        if (touches.size === 1) { const [t] = touches.values(); lastX = t.x; lastY = t.y; } // pinch -> drag
+        if (touches.size === 0) follow.active = false;
         dragging = false;
         if (maker.active) return;
         if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // it was a drag
@@ -310,6 +340,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    const onPointerCancel = (e) => { touches.delete(e.pointerId); if (touches.size === 0) follow.active = false; };
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
 
     // --- Wishes --------------------------------------------------------------
@@ -510,6 +542,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             currentLook(follow.look);
         }
         maker.anim = null;
+        if (follow.item !== item) { follow.yaw = 0; follow.pitch = -0.28; follow.dist = 9; }
         follow.item = item;
         controls.enabled = false;
         onFollowChange?.(true);
@@ -674,6 +707,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const _tmp = new THREE.Vector3();
     const _tmp2 = new THREE.Vector3();
     const _tmp3 = new THREE.Vector3();
+    const _up = new THREE.Vector3(0, 1, 0);
 
     // --- Loop ----------------------------------------------------------------
     const timer = new THREE.Timer();
@@ -709,10 +743,12 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             target.y += 0.6 * it.scale;
             const away = _tmp2.set(EYE.x - target.x, 0, EYE.z - target.z);
             if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
-            away.normalize().multiplyScalar(9);
-            const desired = _tmp3.copy(target).add(away);
-            desired.y = Math.max(1.2, target.y - 2.5);
-            camera.position.lerp(desired, 1 - Math.exp(-dt * 1.5));
+            away.normalize().applyAxisAngle(_up, follow.yaw);
+            const desired = _tmp3.copy(target)
+                .addScaledVector(away, follow.dist * Math.cos(follow.pitch))
+                .setY(Math.max(1.2, target.y + follow.dist * Math.sin(follow.pitch)));
+            // snappier while you are steering it, gentle while it just chases
+            camera.position.lerp(desired, 1 - Math.exp(-dt * (follow.active ? 6 : 1.5)));
             follow.look.lerp(target, 1 - Math.exp(-dt * 4));
             camera.lookAt(follow.look);
         } else if (maker.anim) {
@@ -822,6 +858,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         renderer.domElement.removeEventListener('wheel', onWheel);
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
         renderer.domElement.removeEventListener('pointermove', onPointerMove);
         controls.dispose();
         sky.dispose();
