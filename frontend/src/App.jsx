@@ -430,6 +430,7 @@ function MainWorld() {
             } catch { /* offline: skip */ }
         }, 9000);
         worldApi.current?.releaseComposer({ message: text, author: name, style, createdAt: new Date().toISOString() });
+        try { navigator.vibrate?.(25); } catch { /* not supported */ } // a soft tick as it lights
         setMaking(false);
         setMessage('');
         setHasOwn(true);

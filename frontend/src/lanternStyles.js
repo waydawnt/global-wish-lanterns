@@ -80,3 +80,16 @@ export function styleForWish(wish) {
     for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
     return { ...DEFAULT_STYLE, paper: LEGACY_PAPERS[Math.abs(h) % LEGACY_PAPERS.length] };
 }
+
+// Ready-made designs for the phone maker: one tap dresses the lantern.
+export const DESIGNS = [
+    { label: 'Warm glow', style: { shape: 'classic', paper: 'amber', pattern: 'none', flame: 'warm' } },
+    { label: 'Golden lotus', style: { shape: 'lotus', paper: 'gold', pattern: 'mandala', flame: 'golden' } },
+    { label: 'Rose heart', style: { shape: 'heart', paper: 'rose', pattern: 'hearts', flame: 'rose' } },
+    { label: 'Moonlit orb', style: { shape: 'orb', paper: 'ivory', pattern: 'stars', flame: 'spirit' } },
+    { label: 'Starry night', style: { shape: 'star', paper: 'midnight', pattern: 'stars', flame: 'spirit' } },
+    { label: 'Jade blossom', style: { shape: 'classic', paper: 'jade', pattern: 'blossoms', flame: 'emerald' } },
+    { label: 'Lilac waves', style: { shape: 'orb', paper: 'lilac', pattern: 'waves', flame: 'violet' } },
+    { label: 'Rangoli', style: { shape: 'lotus', paper: 'crimson', pattern: 'rangoli', flame: 'golden' } },
+];
+export const TWIN_DESIGN = { label: 'Red thread', style: { shape: 'twin', paper: 'rose', pattern: 'hearts', flame: 'rose' } };

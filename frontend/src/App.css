@@ -587,3 +587,80 @@ body {
 }
 .theme-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .theme-chips .chip { padding: 4px 10px; font-size: 0.78rem; }
+
+/* ---------------- Phone maker: two steps + design cards ---------------- */
+.maker-compact .maker-header { gap: 10px; }
+.maker-compact .maker-header > span:first-of-type,
+.maker-compact .maker-header > button.maker-back + span { flex: 1; }
+.maker-back {
+  background: none;
+  border: none;
+  color: #f3e6d2;
+  font-size: 1.7rem;
+  line-height: 1;
+  padding: 0 6px 2px 0;
+  cursor: pointer;
+}
+.maker-steps { display: flex; gap: 5px; margin-right: 6px; }
+.maker-steps i {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: rgba(255, 220, 170, 0.25);
+}
+.maker-steps i.on { background: #ffb862; }
+.maker-compact .maker-message { min-height: 84px; font-size: 16px; } /* 16px: no zoom-on-focus */
+.maker-compact .maker-author { font-size: 16px; }
+.maker-compact .submit-btn:disabled { opacity: 0.45; }
+
+.design-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding: 0 18px;
+  margin: 0 -18px;
+  padding: 4px 18px 8px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.design-strip::-webkit-scrollbar { display: none; }
+.design-card {
+  flex: 0 0 92px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px 8px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 200, 140, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e9dcc6;
+  font-size: 0.78rem;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, transform 0.15s;
+}
+.design-card:active { transform: scale(0.96); }
+.design-card.selected {
+  border-color: #ffb862;
+  background: rgba(255, 170, 80, 0.16);
+  color: #fff;
+}
+.lantern-thumb { width: 56px; height: 62px; }
+.design-dice { font-size: 2rem; height: 62px; display: flex; align-items: center; }
+.customize-toggle {
+  align-self: center;
+  background: none;
+  border: none;
+  color: #d9c3a0;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 4px;
+}
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  /* short sheet on the "pick a design" step: the lantern stays in view */
+  .maker-compact.step-2 { max-height: 46vh; max-height: 46dvh; }
+}
