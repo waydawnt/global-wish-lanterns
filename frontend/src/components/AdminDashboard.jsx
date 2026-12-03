@@ -1,21 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import { useState } from 'react';
 import axios from 'axios';
+import { API_URL } from '../config';
 
 export default function AdminDashboard() {
   const [wishes, setWishes] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [password, setPassword] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    fetchWishes();
-  }, []);
+  const authHeaders = () => ({ 'x-admin-password': password });
 
-  const fetchWishes = async () => {
+  const errorText = (err) => err.response?.data?.error || err.message;
+
+  const fetchWishes = async (e) => {
+    if (e) e.preventDefault();
+    if (!password) return alert("Please enter the Admin Password.");
+    setLoading(true);
     try {
-      const res = await axios.get('https://global-wish-lanterns-api.onrender.com/api/wishes');
+      const res = await axios.get(`${API_URL}/api/wishes`, { headers: authHeaders() });
       setWishes(res.data);
+      setSelectedIds([]);
+      setUnlocked(true);
     } catch (err) {
-      console.error("Failed to load wishes", err);
+      setUnlocked(false);
+      alert("Error: " + errorText(err));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -29,46 +40,65 @@ export default function AdminDashboard() {
 
   const toggleSelectAll = () => {
     if (selectedIds.length === wishes.length && wishes.length > 0) {
-      setSelectedIds([]); 
+      setSelectedIds([]);
     } else {
-      setSelectedIds(wishes.map(wish => wish._id)); 
+      setSelectedIds(wishes.map(wish => wish._id));
     }
   };
 
   const handleDelete = async () => {
-    if (!password) return alert("Please enter the Admin Password.");
     if (selectedIds.length === 0) return alert("Please select at least one message to delete.");
 
     const confirmDelete = window.confirm(`Are you sure you want to delete ${selectedIds.length} messages?`);
     if (!confirmDelete) return;
 
     try {
-      const res = await axios.delete('https://global-wish-lanterns-api.onrender.com/api/wishes/bulk', {
-        data: { ids: selectedIds, adminPassword: password }
+      const res = await axios.delete(`${API_URL}/api/wishes/bulk`, {
+        headers: authHeaders(),
+        data: { ids: selectedIds }
       });
-      
+
       alert(res.data.message);
-      
+
       setWishes(wishes.filter(wish => !selectedIds.includes(wish._id)));
-      setSelectedIds([]); 
+      setSelectedIds([]);
     } catch (err) {
-      alert("Error: " + (err.response?.data?.error || err.message));
+      alert("Error: " + errorText(err));
     }
   };
+
+  if (!unlocked) {
+    return (
+      <div style={styles.page}>
+        <div style={styles.container}>
+          <h2 style={styles.header}>🧹 Spam Cleanup Dashboard</h2>
+          <form style={styles.controls} onSubmit={fetchWishes}>
+            <input
+              type="password"
+              placeholder="Enter Admin Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              style={styles.input}
+              autoFocus
+            />
+            <button type="submit" style={styles.unlockBtn} disabled={loading}>
+              {loading ? "Loading..." : "Unlock"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={styles.page}>
       <div style={styles.container}>
         <h2 style={styles.header}>🧹 Spam Cleanup Dashboard</h2>
-        
+
         <div style={styles.controls}>
-          <input 
-            type="password" 
-            placeholder="Enter Admin Password" 
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={styles.input}
-          />
+          <button onClick={() => fetchWishes()} style={styles.unlockBtn} disabled={loading}>
+            {loading ? "Loading..." : "Refresh"}
+          </button>
           <button onClick={handleDelete} style={styles.deleteBtn}>
             Delete Selected ({selectedIds.length})
           </button>
@@ -163,6 +193,17 @@ const styles = {
     border: '1px solid #d1d5db',
     fontSize: '16px',
     color: '#000' 
+  },
+  unlockBtn: {
+    backgroundColor: '#111827',
+    color: '#ffffff',
+    border: 'none',
+    padding: '10px 20px',
+    borderRadius: '6px',
+    cursor: 'pointer',
+    fontWeight: 'bold',
+    fontSize: '16px',
+    whiteSpace: 'nowrap'
   },
   deleteBtn: {
     backgroundColor: '#ef4444',

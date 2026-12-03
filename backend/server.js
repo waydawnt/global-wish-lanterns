@@ -8,12 +8,17 @@ const filter = require('leo-profanity');
 const https = require('https');
 
 const Wish = require('./models/Wish');
+const { validateWish, getClientIp, passwordMatches } = require('./lib/validation');
+
+// Set ADMIN_PASSWORD on Render to override this default.
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "mySuperSecretPassword123";
 
 const app = express();
 const server = http.createServer(app);
 
+app.set('trust proxy', 1); // Render sits behind one proxy
 app.use(cors());
-app.use(express.json()); // Required to read JSON from the Admin Dashboard
+app.use(express.json({ limit: '100kb' }));
 
 const io = new Server(server, {
     cors: {
@@ -22,29 +27,35 @@ const io = new Server(server, {
     }
 });
 
-mongoose.connect(process.env.MONGO_URI)
-.then(() => console.log('✅ Connected to MongoDB Atlas'))
+// MONGO_DB_NAME lets local development use a separate database
+// (e.g. "wishes-dev"). When unset, the database from MONGO_URI is used.
+mongoose.connect(process.env.MONGO_URI, { dbName: process.env.MONGO_DB_NAME || undefined })
+.then(() => console.log(`✅ Connected to MongoDB Atlas (db: ${mongoose.connection.name})`))
 .catch((err) => console.error('❌ MongoDB connection error:', err));
 
 // --- ANTI-SPAM MEMORY STORE ---
-// This keeps track of when an IP address last sent a wish
+// Tracks when each IP last sent a wish. Stale entries are pruned periodically.
+const COOLDOWN_MS = 30 * 1000;
 const lastWishTimes = new Map();
+
+setInterval(() => {
+    const cutoff = Date.now() - COOLDOWN_MS;
+    for (const [ip, time] of lastWishTimes) {
+        if (time < cutoff) lastWishTimes.delete(ip);
+    }
+}, 5 * 60 * 1000).unref();
 
 // --- THE REAL-TIME BRIDGE ---
 io.on('connection', async (socket) => {
     console.log(`🔌 A user connected: ${socket.id}`);
 
-    // Get user IP (Works locally and on Render)
-    const clientIp = socket.handshake.headers['x-forwarded-for'] || socket.handshake.address;
+    const clientIp = getClientIp(socket.handshake.headers, socket.handshake.address);
 
     try {
-        // 1. Get the TRUE total number of wishes in the database
         const totalWishesCount = await Wish.countDocuments();
-
-        // 2. Send that true total to the frontend counter
         socket.emit('total_count', totalWishesCount);
 
-        // Generates a random number between 200 and 500
+        // Random sample of 200–500 wishes to populate the sky
         const randomAmount = Math.floor(Math.random() * (500 - 200 + 1)) + 200;
         const randomWishes = await Wish.aggregate([
             { $sample: { size: randomAmount } }
@@ -57,49 +68,42 @@ io.on('connection', async (socket) => {
 
     socket.on('send_wish', async (wishData) => {
         try {
-            let finalMessage = wishData.message || "";
-
-            // --- SPAM SHIELD 1: Minimum Length ---
-            if (finalMessage.trim().length < 5) {
-                socket.emit('wish_rejected', "Your wish is too short! Please write at least 5 meaningful characters.");
-                return; // Stop the code here
+            // --- SPAM SHIELD 1: Type & length validation ---
+            const result = validateWish(wishData);
+            if (!result.ok) {
+                socket.emit('wish_rejected', result.error);
+                return;
             }
+            let { message, author } = result;
 
             // --- SPAM SHIELD 2: Rate Limiting ---
             const now = Date.now();
             const lastTime = lastWishTimes.get(clientIp) || 0;
-            const cooldownPeriod = 30 * 1000; // 30 seconds cooldown
-
-            if (now - lastTime < cooldownPeriod) {
+            if (now - lastTime < COOLDOWN_MS) {
                 socket.emit('wish_rejected', "Take a deep breath! Please wait 30 seconds before sending another wish.");
-                return; // Stop the code here
+                return;
             }
-            
-            // If they pass the check, record their new time
             lastWishTimes.set(clientIp, now);
 
             // --- SPAM SHIELD 3: Profanity Filter ---
-            if (filter.check(finalMessage)) {
-                finalMessage = "I wish for peace, love, and happiness for everyone. 🌸";
+            if (filter.check(message)) {
+                message = "I wish for peace, love, and happiness for everyone. 🌸";
                 socket.emit('wish_rejected', "Let's keep the sky peaceful! We changed your words to a positive wish.");
             }
+            if (filter.check(author)) {
+                author = "Anonymous";
+            }
 
-            // Create a new Wish based on our Schema
-            const newWish = new Wish({
-                message: finalMessage,
-                author: wishData.author || "Anonymous",
-                x: 0, y: 0, z: 0
-            });
-            
-            // Save it permanently to MongoDB Atlas
+            const newWish = new Wish({ message, author, x: 0, y: 0, z: 0 });
             const savedWish = await newWish.save();
 
             // Broadcast it to EVERYONE currently on the website
             io.emit('new_wish', savedWish);
-            
+
             console.log(`🏮 New wish saved and broadcasted: "${savedWish.message}"`);
         } catch (err) {
             console.error('Error saving new wish:', err);
+            socket.emit('wish_rejected', "Something went wrong releasing your lantern. Please try again.");
         }
     });
 
@@ -109,11 +113,22 @@ io.on('connection', async (socket) => {
 });
 
 // --- ADMIN DASHBOARD REST ROUTES ---
+// The password is sent in the `x-admin-password` header and checked against
+// the ADMIN_PASSWORD environment variable.
+const requireAdmin = (req, res, next) => {
+    if (!ADMIN_PASSWORD) {
+        return res.status(503).json({ error: "Admin access is not configured on the server." });
+    }
+    if (!passwordMatches(req.get('x-admin-password'), ADMIN_PASSWORD)) {
+        return res.status(403).json({ error: "Unauthorized. Wrong Password." });
+    }
+    next();
+};
 
-// 1. Fetch all wishes for the admin table
-app.get('/api/wishes', async (req, res) => {
+// 1. Fetch the latest wishes for the admin table
+app.get('/api/wishes', requireAdmin, async (req, res) => {
     try {
-        const wishes = await Wish.find().sort({ createdAt: -1 }).limit(1000); // Limit to 1000 so browser doesn't crash
+        const wishes = await Wish.find().sort({ createdAt: -1 }).limit(1000);
         res.json(wishes);
     } catch (error) {
         res.status(500).json({ error: "Failed to fetch data." });
@@ -121,21 +136,19 @@ app.get('/api/wishes', async (req, res) => {
 });
 
 // 2. Bulk Delete Route
-app.delete('/api/wishes/bulk', async (req, res) => {
-    const { ids, adminPassword } = req.body;
+app.delete('/api/wishes/bulk', requireAdmin, async (req, res) => {
+    const { ids } = req.body || {};
 
-    // Security Check: Change this to something you will remember!
-    if (adminPassword !== "mySuperSecretPassword123") {
-        return res.status(403).json({ error: "Unauthorized. Wrong Password." });
-    }
-
-    if (!ids || ids.length === 0) {
+    if (!Array.isArray(ids) || ids.length === 0) {
         return res.status(400).json({ error: "No messages selected." });
+    }
+    const validIds = ids.filter(id => typeof id === 'string' && mongoose.isValidObjectId(id));
+    if (validIds.length === 0) {
+        return res.status(400).json({ error: "No valid message IDs." });
     }
 
     try {
-        // Find and delete every wish ID that matches the array sent from React
-        const result = await Wish.deleteMany({ _id: { $in: ids } });
+        const result = await Wish.deleteMany({ _id: { $in: validIds } });
         res.json({ message: `Success! Cleaned up ${result.deletedCount} spam messages.` });
     } catch (error) {
         res.status(500).json({ error: "Failed to delete messages." });
@@ -151,15 +164,18 @@ server.listen(PORT, () => {
     console.log(`🚀 Server listening on port ${PORT}`);
 });
 
-// Keeps the Render server awake
-setInterval(() => {
-    const backendUrl = 'https://global-wish-lanterns-api.onrender.com';
-
-    https.get(backendUrl, (resp) => {
-        if (resp.statusCode === 200) {
-            console.log('✅ Self-ping successful: Server kept alive');
-        }
-    }).on('error', (err) => {
-        console.error('❌ Self-ping failed:', err.message);
-    });
-}, 14 * 60 * 1000);
+// Keeps the Render free-tier server awake. RENDER_EXTERNAL_URL is set by Render
+// automatically; locally this is skipped.
+const SELF_URL = process.env.RENDER_EXTERNAL_URL;
+if (SELF_URL) {
+    setInterval(() => {
+        https.get(SELF_URL, (resp) => {
+            resp.resume();
+            if (resp.statusCode === 200) {
+                console.log('✅ Self-ping successful: Server kept alive');
+            }
+        }).on('error', (err) => {
+            console.error('❌ Self-ping failed:', err.message);
+        });
+    }, 14 * 60 * 1000);
+}

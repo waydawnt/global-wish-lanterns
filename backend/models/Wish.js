@@ -11,6 +11,7 @@ const wishSchema = new mongoose.Schema({
     author: { 
         type: String, 
         default: 'Anonymous',
+        maxLength: 40,
         trim: true 
     },
     x: { type: Number, required: true },
