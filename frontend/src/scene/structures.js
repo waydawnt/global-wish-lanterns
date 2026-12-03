@@ -6,6 +6,69 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 // applies the real materials by name.
 
 const BASE = import.meta.env.BASE_URL || '/';
+const MAX_LANTERNS = 4;
+
+// Frosted glass lit by a candle: a small visible flame, a hot glow around
+// it and warm amber falling off towards the iron frame.
+function createGlassMaterial() {
+    return new THREE.ShaderMaterial({
+        uniforms: {
+            ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+            uCenters: { value: Array.from({ length: MAX_LANTERNS }, () => new THREE.Vector3(0, -999, 0)) },
+            uCount: { value: 0 },
+            uFlicker: { value: 1 },
+            uTime: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+            varying vec3 vWorld;
+            varying vec3 vNormalW;
+            #include <fog_pars_vertex>
+            void main() {
+                vec4 w = modelMatrix * vec4(position, 1.0);
+                vWorld = w.xyz;
+                vNormalW = normalize(mat3(modelMatrix) * normal);
+                vec4 mvPosition = viewMatrix * w;
+                gl_Position = projectionMatrix * mvPosition;
+                #include <fog_vertex>
+            }`,
+        fragmentShader: /* glsl */ `
+            uniform vec3 uCenters[${MAX_LANTERNS}];
+            uniform int uCount;
+            uniform float uFlicker;
+            uniform float uTime;
+            varying vec3 vWorld;
+            varying vec3 vNormalW;
+            #include <fog_pars_fragment>
+            void main() {
+                vec3 c = uCenters[0];
+                float best = 1e9;
+                for (int i = 0; i < ${MAX_LANTERNS}; i++) {
+                    if (i >= uCount) break;
+                    float d = distance(vWorld, uCenters[i]);
+                    if (d < best) { best = d; c = uCenters[i]; }
+                }
+                // offset within the pane (remove the component along the face normal)
+                vec3 p = vWorld - c;
+                vec3 n = normalize(vNormalW);
+                vec3 q = p - n * dot(p, n);
+                float sway = 0.004 * sin(uTime * 9.0) + 0.003 * sin(uTime * 23.0);
+                vec2 f = vec2(length(q.xz - n.xz * dot(q.xz, n.xz)) + sway, q.y + 0.03);
+                // flame: a small teardrop above the wick
+                float fy = f.y / 0.045;
+                float flame = 1.0 - smoothstep(0.7, 1.0, length(vec2(f.x / (0.016 * (1.0 - 0.6 * clamp(fy, 0.0, 1.0))), fy)));
+                float glow = exp(-dot(f, f) / 0.0035);
+                float wide = exp(-dot(f, f) / 0.02);
+                vec3 col = vec3(0.32, 0.12, 0.035)                 // frosted glass at the frame
+                         + vec3(0.9, 0.42, 0.13) * wide
+                         + vec3(1.4, 0.8, 0.32) * glow;
+                col *= uFlicker;
+                col = mix(col, vec3(5.0, 3.2, 1.6) * uFlicker, flame);
+                gl_FragColor = vec4(col, 1.0);
+                #include <fog_fragment>
+            }`,
+        fog: true,
+    });
+}
 
 function loadTexture(loader, url, srgb, anisotropy) {
     const t = loader.load(url);
@@ -31,7 +94,7 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
             normalScale: new THREE.Vector2(0.8, 0.8), vertexColors: true, roughness: 1, metalness: 0,
         }),
         Iron: new THREE.MeshStandardMaterial({ color: 0x141210, metalness: 0.8, roughness: 0.5 }),
-        LanternGlass: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.15, 0.42) }),
+        LanternGlass: createGlassMaterial(),
         BoatPaint: new THREE.MeshStandardMaterial({
             color: 0x2b4a4c, normalMap: woodNormal, roughnessMap: woodRough, roughness: 1, metalness: 0,
         }),
@@ -40,7 +103,6 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
 
     const lights = [];
     const glassMaterial = materials.LanternGlass;
-    const baseGlass = glassMaterial.color.clone();
 
     const draco = new DRACOLoader();
     draco.setDecoderPath(`${BASE}draco/`);
@@ -73,6 +135,11 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
             .sort((u, v) => Math.abs(u.p.x) - Math.abs(v.p.x))
             .slice(0, maxBridge)
             .map(o => o.a);
+        // every lantern's centre, so the glass shader knows where its candle is
+        anchors.slice(0, MAX_LANTERNS).forEach((a, i) => {
+            a.getWorldPosition(glassMaterial.uniforms.uCenters.value[i]);
+        });
+        glassMaterial.uniforms.uCount.value = Math.min(anchors.length, MAX_LANTERNS);
         const pierCount = tier.name === 'low' ? 1 : 2;
         [...pier.slice(0, pierCount), ...bridge].forEach((a, i) => {
             const isPier = a.name.startsWith('Light_Pier');
@@ -101,8 +168,8 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
                 l.intensity = l.userData.base * k;
                 f += k;
             }
-            const avg = lights.length ? f / lights.length : 1;
-            glassMaterial.color.copy(baseGlass).multiplyScalar(avg);
+            glassMaterial.uniforms.uFlicker.value = lights.length ? f / lights.length : 1;
+            glassMaterial.uniforms.uTime.value = time;
         },
         dispose() {
             Object.values(materials).forEach(m => m.dispose());

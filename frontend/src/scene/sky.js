@@ -63,8 +63,14 @@ void main() {
     vec3 zenith = vec3(0.0025, 0.0045, 0.012);
     vec3 col = mix(uHorizon, zenith, pow(smoothstep(0.0, 0.6, up), 0.7));
 
-    // Atmospheric extinction: stars and Milky Way fade towards the horizon.
-    float extinction = smoothstep(-0.02, 0.25, y);
+    // Atmospheric extinction: stars dim and redden gently towards the
+    // horizon but never vanish, so the sky reaches all the way down to the
+    // mountains with no empty band.
+    float extinction = smoothstep(-0.015, 0.03, y) * (0.45 + 0.55 * smoothstep(0.0, 0.45, y));
+
+    // Airglow: a faint luminous layer hugging the horizon that blends the
+    // star field into the mountain silhouettes.
+    col += vec3(0.010, 0.013, 0.020) * exp(-up / 0.07) + vec3(0.004, 0.006, 0.010) * exp(-up / 0.22);
 
     // Milky Way: a tilted band with clumpy structure and dark dust lanes.
     // Everything is built from smooth functions so the band fades softly into
@@ -91,6 +97,8 @@ void main() {
     vec3 stars = starLayer(dir, 160.0, 0.035 * dens, 1.0, px)
                + starLayer(dir, 380.0, 0.030 * dens, 0.55, px)
                + starLayer(dir, 850.0, 0.028 * dens, 0.3, px);
+    // low stars shine through more air: slightly warmer and softer
+    stars *= mix(vec3(1.0, 0.9, 0.78), vec3(1.0), smoothstep(0.0, 0.3, y));
     col += stars * extinction * 0.9;
 
     // Moon: a lit sphere with the real phase, maria, earthshine and a halo.

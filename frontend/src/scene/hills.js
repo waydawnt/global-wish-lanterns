@@ -71,15 +71,15 @@ export function createHills() {
 
     const layers = [
         {   // distant mountains: lighter, bluer (more atmosphere in front)
-            radius: 2600, base: 120, amplitude: 520, segments: 720, seed: 11,
+            radius: 2600, base: 90, amplitude: 330, segments: 720, seed: 11,
             octaves: [{ period: 5, amp: 0.6 }, { period: 13, amp: 0.3 }, { period: 41, amp: 0.1 }],
-            top: [0.010, 0.014, 0.026], bottom: [0.016, 0.022, 0.038],
+            top: [0.0075, 0.010, 0.019], bottom: [0.016, 0.021, 0.034],
         },
         {   // rolling hills
             radius: 1100, base: 30, amplitude: 150, segments: 900, seed: 23,
             octaves: [{ period: 7, amp: 0.55 }, { period: 23, amp: 0.3 }, { period: 70, amp: 0.15 }],
             trees: { period: 900, height: 9, jitter: 2 },
-            top: [0.004, 0.006, 0.010], bottom: [0.012, 0.017, 0.028],
+            top: [0.0035, 0.005, 0.009], bottom: [0.010, 0.014, 0.022],
         },
         {   // near treeline around the shore
             radius: 420, base: 6, amplitude: 26, segments: 2400, seed: 37,
@@ -89,7 +89,10 @@ export function createHills() {
         },
     ];
 
-    const material = new THREE.MeshBasicMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide });
+    // No scene fog: each layer already carries its own aerial-perspective
+    // colours. With fog the far ridges took on exactly the sky's horizon
+    // colour and read as an empty band of sky above the treeline.
+    const material = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide });
     const geometries = layers.map(makeLayer);
     geometries.forEach(g => group.add(new THREE.Mesh(g, material)));
 
