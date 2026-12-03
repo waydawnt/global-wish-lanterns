@@ -75,7 +75,7 @@ io.on('connection', async (socket) => {
                 return;
             }
             let { message, author } = result;
-            const { style, nonce } = result;
+            const { style, nonce, place } = result;
 
             // --- SPAM SHIELD 2: Rate Limiting ---
             const now = Date.now();
@@ -96,7 +96,7 @@ io.on('connection', async (socket) => {
                 author = "Anonymous";
             }
 
-            const newWish = new Wish({ message, author, style, x: 0, y: 0, z: 0 });
+            const newWish = new Wish({ message, author, style, place, x: 0, y: 0, z: 0 });
             const savedWish = await newWish.save();
 
             // Broadcast it to EVERYONE currently on the website (the nonce
@@ -128,13 +128,85 @@ const requireAdmin = (req, res, next) => {
     next();
 };
 
-// 1. Fetch the latest wishes for the admin table
+// 1. Fetch the latest wishes for the admin table (optional ?q= search)
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 app.get('/api/wishes', requireAdmin, async (req, res) => {
     try {
-        const wishes = await Wish.find().sort({ createdAt: -1 }).limit(1000);
+        const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+        const filter = q ? { $or: [
+            { message: { $regex: escapeRegex(q), $options: 'i' } },
+            { author: { $regex: escapeRegex(q), $options: 'i' } },
+        ] } : {};
+        const wishes = await Wish.find(filter).sort({ createdAt: -1 }).limit(1000);
         res.json(wishes);
     } catch (error) {
         res.status(500).json({ error: "Failed to fetch data." });
+    }
+});
+
+// Admin: make one wish the "wish of the night" (clears the previous one).
+app.post('/api/wishes/:id/feature', requireAdmin, async (req, res) => {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) return res.status(400).json({ error: "Invalid lantern id." });
+    try {
+        await Wish.updateMany({ featuredAt: { $exists: true }, _id: { $ne: id } }, { $unset: { featuredAt: 1 } });
+        const wish = await Wish.findByIdAndUpdate(id, { featuredAt: new Date() }, { new: true });
+        if (!wish) return res.status(404).json({ error: "Lantern not found." });
+        featuredCache = null;
+        res.json({ message: "This is now the wish of the night." });
+    } catch (error) {
+        res.status(500).json({ error: "Failed to feature the wish." });
+    }
+});
+
+app.delete('/api/featured', requireAdmin, async (req, res) => {
+    try {
+        await Wish.updateMany({ featuredAt: { $exists: true } }, { $unset: { featuredAt: 1 } });
+        featuredCache = null;
+        res.json({ message: "Wish of the night cleared." });
+    } catch (error) {
+        res.status(500).json({ error: "Failed to clear." });
+    }
+});
+
+// Public: the current wish of the night (cached for a minute).
+let featuredCache = null;
+app.get('/api/featured', async (req, res) => {
+    try {
+        if (!featuredCache || Date.now() - featuredCache.at > 60 * 1000) {
+            const wish = await Wish.findOne({ featuredAt: { $exists: true } })
+                .sort({ featuredAt: -1 }).select('message author style createdAt').lean();
+            featuredCache = { at: Date.now(), wish };
+        }
+        res.json(featuredCache.wish || null);
+    } catch (error) {
+        res.status(500).json({ error: "Failed to fetch." });
+    }
+});
+
+// Public: how many lanterns rose recently, and from which places
+// ("your wish is not alone"). Cached for a minute.
+let statsCache = null;
+app.get('/api/stats/recent', async (req, res) => {
+    try {
+        if (!statsCache || Date.now() - statsCache.at > 60 * 1000) {
+            const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+            const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+            const [lastHour, lastDay, places] = await Promise.all([
+                Wish.countDocuments({ createdAt: { $gte: hourAgo } }),
+                Wish.countDocuments({ createdAt: { $gte: dayAgo } }),
+                Wish.aggregate([
+                    { $match: { createdAt: { $gte: dayAgo }, place: { $type: 'string' } } },
+                    { $group: { _id: '$place', n: { $sum: 1 }, last: { $max: '$createdAt' } } },
+                    { $sort: { last: -1 } },
+                    { $limit: 6 },
+                ]),
+            ]);
+            statsCache = { at: Date.now(), data: { lastHour, lastDay, places: places.map(p => p._id) } };
+        }
+        res.json(statsCache.data);
+    } catch (error) {
+        res.status(500).json({ error: "Failed to fetch." });
     }
 });
 

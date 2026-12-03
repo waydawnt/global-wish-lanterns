@@ -104,6 +104,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     // Chase camera following one lantern (yours, or one shared with you).
     const follow = { item: null, look: new THREE.Vector3(), saved: null };
     const ownItems = [];
+    let nightItem = null; // the wish of the night, once set
     let lanterns = null;
 
     function setCameraMode(mode) {
@@ -329,8 +330,31 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     }
 
     function resetWishes(list) {
+        // Pinned lanterns (yours, a shared one, the wish of the night) keep
+        // their place, look and role across a reload of the wish list.
+        const pinned = [];
+        for (let i = 0; i < lanterns.count; i++) {
+            const it = lanterns.items[i];
+            if (it?.pinned) pinned.push(it);
+        }
         lanterns.clear();
-        list.slice(-tier.maxLanterns).forEach(w => addWish(w));
+        const ids = new Set(pinned.map(it => it.wish?._id).filter(Boolean));
+        list.slice(-tier.maxLanterns).forEach(w => { if (!ids.has(w._id)) addWish(w); });
+        const swap = new Map();
+        for (const old of pinned) {
+            const it = lanterns.add(old.wish, { position: old.pos.clone(), fadeIn: 0.01, own: old.own, scale: old.scale, yaw: old.yaw, style: old.style });
+            it.pinned = true;
+            it.age = old.age;
+            it.vel.copy(old.vel);
+            it.ceiling = old.ceiling;
+            it.home = old.home;
+            it.bright = old.bright;
+            lanterns.setBrightness(it, it.bright * it.fade);
+            swap.set(old, it);
+        }
+        for (let i = 0; i < ownItems.length; i++) ownItems[i] = swap.get(ownItems[i]) || ownItems[i];
+        if (nightItem) nightItem = swap.get(nightItem) || nightItem;
+        if (follow.item) follow.item = swap.get(follow.item) || follow.item;
     }
 
     // --- Lantern composer ------------------------------------------------------
@@ -487,8 +511,35 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             water.ripples.addDrop(pos.x, pos.z, 0.5, 0.1);
             playPlip(1);
         }
+        item.pinned = true;
         scheduled.push([1.2, () => followLantern(item)]);
         return item;
+    }
+
+    /**
+     * The wish of the night (picked by the admin): it floats in plain view,
+     * a little larger, and glows brighter than every other lantern.
+     */
+    function setWishOfNight(wish) {
+        let item = wish._id ? lanterns.findByWishId(wish._id) : null;
+        if (!item) {
+            const a = -Math.PI / 2 + (Math.random() - 0.5) * 0.7;
+            const r = 55 + Math.random() * 25;
+            const pos = new THREE.Vector3(EYE.x + Math.cos(a) * r, 26 + Math.random() * 8, EYE.z + Math.sin(a) * r);
+            item = lanterns.add(wish, { position: pos, fadeIn: 3, style: wish.style, scale: 1.35 });
+            item.age = 20;
+        }
+        item.scale = Math.max(item.scale, 1.35);
+        item.ceiling = Math.min(item.ceiling ?? 34, 34);
+        item.home = 70;
+        item.bright = 2.0;
+        item.pinned = true;
+        lanterns.setBrightness(item, item.bright * item.fade);
+        nightItem = item;
+        return true;
+    }
+    function followWishOfNight() {
+        return nightItem ? followLantern(nightItem) : false;
     }
 
     /** One of your earlier lanterns (after a reload): floating somewhere in view. */
@@ -506,6 +557,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     }
 
     function rememberOwn(item) {
+        item.pinned = true;
         ownItems.push(item);
         if (ownItems.length > 10) ownItems.shift();
     }
@@ -684,7 +736,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     frame();
 
     // Debug handle for development only (stripped from production builds).
-    if (import.meta.env.DEV) window.__gwl = { renderer, scene, camera, water, lanterns, hero, controls, addWish, enterComposer, releaseComposer, cancelComposer, followOwn, stopFollow, addFeatured };
+    if (import.meta.env.DEV) window.__gwl = { renderer, scene, camera, water, lanterns, hero, controls, addWish, enterComposer, releaseComposer, cancelComposer, followOwn, stopFollow, addFeatured, setWishOfNight, followWishOfNight };
 
     // --- Resize & cleanup ----------------------------------------------------
     const onResize = () => {
@@ -728,6 +780,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     return {
         addWish, resetWishes, setCameraMode, enterComposer, updateComposer, cancelComposer, releaseComposer,
-        followOwn, stopFollow, addFeatured, addMine, hasOwn: () => ownItems.length > 0, dispose,
+        followOwn, stopFollow, addFeatured, addMine, setWishOfNight, followWishOfNight, followWish: (id) => { const it = lanterns.findByWishId(id); return it ? followLantern(it) : false; },
+        hasOwn: () => ownItems.length > 0, dispose,
     };
 }

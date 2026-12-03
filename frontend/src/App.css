@@ -457,7 +457,8 @@ body {
   bottom: -16px;
   margin: 0 -18px -16px;
   padding: 12px 18px 16px;
-  background: linear-gradient(transparent, rgba(10, 10, 18, 0.95) 30%);
+  padding-top: 20px;
+  background: linear-gradient(rgba(10, 10, 18, 0), rgba(10, 10, 18, 0.97) 16px);
 }
 .maker-random {
   flex: 0 0 48px;
@@ -544,3 +545,27 @@ body {
 .maker-names { display: flex; gap: 8px; }
 .maker-names .maker-author { min-width: 0; }
 .together-chip { align-self: flex-start; }
+
+/* ---------------- Wish of the night, music themes ---------------- */
+.top-bar { gap: 8px; }
+.night-chip {
+  pointer-events: auto;
+  border-color: rgba(255, 222, 150, 0.55);
+  color: #ffe9b8;
+  box-shadow: 0 0 18px rgba(255, 190, 90, 0.25);
+  animation: night-glow 3.5s ease-in-out infinite;
+}
+@keyframes night-glow {
+  0%, 100% { box-shadow: 0 0 12px rgba(255, 190, 90, 0.18); }
+  50% { box-shadow: 0 0 24px rgba(255, 190, 90, 0.4); }
+}
+@media (prefers-reduced-motion: reduce) { .night-chip { animation: none; } }
+.popup-kicker {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffd890;
+}
+.theme-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.theme-chips .chip { padding: 4px 10px; font-size: 0.78rem; }

@@ -136,6 +136,11 @@ export class LanternSystem {
         if (this.count < this.capacity) {
             i = this.count++;
         } else {
+            // recycle the oldest slot, skipping pinned lanterns (yours, a
+            // shared one, the wish of the night)
+            for (let tries = 0; tries < this.capacity && this.items[this.next]?.pinned; tries++) {
+                this.next = (this.next + 1) % this.capacity;
+            }
             i = this.next;
             this.next = (this.next + 1) % this.capacity;
             const old = this.items[i];

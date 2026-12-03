@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { validateWish, getClientIp, passwordMatches } = require('./validation');
+const { validateWish, getClientIp, passwordMatches, placeFromTimeZone } = require('./validation');
 
 test('rejects short, missing, and non-string messages', () => {
     assert.strictEqual(validateWish({ message: '  hi  ' }).ok, false);
@@ -50,4 +50,13 @@ test('nonce must be a short alphanumeric id', () => {
     assert.strictEqual(validateWish({ message: 'hello world', nonce: 'abc123xyz' }).nonce, 'abc123xyz');
     assert.strictEqual(validateWish({ message: 'hello world', nonce: '<x>' }).nonce, undefined);
     assert.strictEqual(validateWish({ message: 'hello world', nonce: 'a'.repeat(40) }).nonce, undefined);
+});
+
+test('place comes only from a well-formed time zone city', () => {
+    assert.strictEqual(placeFromTimeZone('Asia/Kolkata'), 'Kolkata');
+    assert.strictEqual(placeFromTimeZone('America/Argentina/Buenos_Aires'), 'Buenos Aires');
+    assert.strictEqual(placeFromTimeZone('Etc/GMT+5'), undefined);
+    assert.strictEqual(placeFromTimeZone('<script>'), undefined);
+    assert.strictEqual(placeFromTimeZone(42), undefined);
+    assert.strictEqual(validateWish({ message: 'hello world', tz: 'Europe/London' }).place, 'London');
 });

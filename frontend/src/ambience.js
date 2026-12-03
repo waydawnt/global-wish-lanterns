@@ -5,7 +5,8 @@
 
 const STORAGE_KEY = 'gwl-sound';
 
-const defaults = { enabled: true, music: true, volume: 0.6 };
+// theme: 'auto' (festive during festivals, dreamy otherwise) | 'dreamy' | 'festive' | 'raga'
+const defaults = { enabled: true, music: true, volume: 0.6, theme: 'auto' };
 
 export function getSoundSettings() {
     try {
@@ -135,54 +136,146 @@ function startCrickets() {
 }
 
 // Soft evolving pad: open voicings, long fades, through a large reverb.
-const CHORDS = [
-    [146.83, 220.0, 329.63, 440.0],   // D  A  E  A   (Dadd9 feel)
-    [123.47, 185.0, 293.66, 369.99],  // B  F# D  F#  (Bm)
-    [98.0, 196.0, 293.66, 369.99],    // G  G  D  F#  (Gmaj7)
-    [110.0, 164.81, 277.18, 329.63],  // A  E  C# E   (A)
+// --- Music themes. All procedural; one plays at a time, crossfading on change.
+export const MUSIC_THEMES = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'dreamy', label: 'Dreamy' },
+    { id: 'festive', label: 'Festive' },
+    { id: 'raga', label: 'Raga' },
 ];
 
+let festiveDefault = false;
+/** Set once by the app: during a festival, 'auto' picks the festive theme. */
+export function setFestiveDefault(on) {
+    festiveDefault = !!on;
+    if (ctx) restartMusic();
+}
+
+function resolvedTheme() {
+    if (settings.theme === 'auto' || !settings.theme) return festiveDefault ? 'festive' : 'dreamy';
+    return settings.theme;
+}
+
+function pad(bus, freqs, t, dur, { level = 0.05, cutoff = 900, attack = 5, release = 3 } = {}) {
+    freqs.forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        osc.type = i === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = f;
+        osc.detune.value = (Math.random() - 0.5) * 8;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = cutoff;
+        const g = ctx.createGain();
+        const v = (i === 0 ? level : level * 0.44) / freqs.length * 2;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(v, t + attack);
+        g.gain.setValueAtTime(v, t + dur - attack);
+        g.gain.linearRampToValueAtTime(0, t + dur + release);
+        osc.connect(lp).connect(g).connect(bus);
+        osc.start(t);
+        osc.stop(t + dur + release + 0.5);
+    });
+}
+
+/** A plucked / bell note: a sine with a soft overtone and an exponential tail. */
+function pluck(bus, f, t, { level = 0.012, decay = 4, overtone = 0.25 } = {}) {
+    [[1, 1], [2.01, overtone], [3.02, overtone * 0.35]].forEach(([mult, amp]) => {
+        if (amp <= 0) return;
+        const osc = ctx.createOscillator();
+        osc.frequency.value = f * mult;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(level * amp, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + decay / mult);
+        osc.connect(g).connect(bus);
+        osc.start(t);
+        osc.stop(t + decay / mult + 0.1);
+    });
+}
+
+const THEMES = {
+    // Slow drifting chords with an occasional high bell (the original pad).
+    dreamy: {
+        chords: [
+            [146.83, 220.0, 329.63, 440.0],   // Dadd9
+            [123.47, 185.0, 293.66, 369.99],  // Bm
+            [98.0, 196.0, 293.66, 369.99],    // Gmaj7
+            [110.0, 164.81, 277.18, 329.63],  // A
+        ],
+        dur: 14,
+        play(bus, chord, t, dur) {
+            pad(bus, chord, t, dur);
+            if (Math.random() < 0.6) pluck(bus, chord[2] * 2, t + 3 + Math.random() * 6);
+        },
+    },
+    // Brighter major harmony and a little music-box melody (festivals).
+    festive: {
+        chords: [
+            [130.81, 196.0, 329.63, 392.0],   // C
+            [110.0, 220.0, 329.63, 440.0],    // Am
+            [87.31, 174.61, 261.63, 349.23],  // F
+            [98.0, 196.0, 293.66, 392.0],     // G
+        ],
+        dur: 10,
+        play(bus, chord, t, dur) {
+            pad(bus, chord, t, dur, { level: 0.04, cutoff: 1300, attack: 3 });
+            const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+            let at = t + 1.5;
+            const notes = 4 + Math.floor(Math.random() * 4);
+            for (let i = 0; i < notes; i++) {
+                const f = i === 0 ? chord[3] * 2 : scale[Math.floor(Math.random() * scale.length)];
+                pluck(bus, f, at, { level: 0.009, decay: 2.6, overtone: 0.4 });
+                at += 0.6 + Math.random() * 0.9;
+            }
+        },
+    },
+    // A tanpura-like drone (Sa-Pa) with sparse pentatonic plucks (Raag Bhupali).
+    raga: {
+        chords: [[146.83, 220.0]],
+        dur: 12,
+        play(bus, chord, t, dur) {
+            pad(bus, [73.42, ...chord, 293.66], t, dur, { level: 0.05, cutoff: 1500, attack: 3, release: 4 });
+            // the tanpura's slow re-plucked strings
+            [220.0, 293.66, 293.66, 146.83].forEach((f, i) => pluck(bus, f, t + i * 1.2 + 0.3, { level: 0.006, decay: 5, overtone: 0.6 }));
+            const sa = 293.66;
+            const bhupali = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2]; // Sa Re Ga Pa Dha Sa'
+            let at = t + 4 + Math.random() * 2;
+            let k = Math.floor(Math.random() * 4);
+            while (at < t + dur - 1) {
+                k = Math.max(0, Math.min(bhupali.length - 1, k + (Math.random() < 0.5 ? -1 : 1)));
+                pluck(bus, sa * bhupali[k], at, { level: 0.011, decay: 3.2, overtone: 0.3 });
+                at += 0.9 + Math.random() * 1.6;
+            }
+        },
+    },
+};
+
+let themeBus = null;
 function startMusic() {
+    const theme = THEMES[resolvedTheme()] || THEMES.dreamy;
+    const bus = ctx.createGain();
+    bus.connect(musicBus);
+    themeBus = bus;
     let index = 0;
     const play = () => {
-        const chord = CHORDS[index % CHORDS.length];
+        if (themeBus !== bus) return; // a newer theme took over
+        const chord = theme.chords[index % theme.chords.length];
         index++;
-        const t = ctx.currentTime;
-        const dur = 14;
-        chord.forEach((f, i) => {
-            const osc = ctx.createOscillator();
-            osc.type = i === 0 ? 'sine' : 'triangle';
-            osc.frequency.value = f;
-            osc.detune.value = (Math.random() - 0.5) * 8;
-            const lp = ctx.createBiquadFilter();
-            lp.type = 'lowpass';
-            lp.frequency.value = 900;
-            const g = ctx.createGain();
-            const level = (i === 0 ? 0.05 : 0.022) / chord.length * 2;
-            g.gain.setValueAtTime(0, t);
-            g.gain.linearRampToValueAtTime(level, t + 5);
-            g.gain.setValueAtTime(level, t + dur - 5);
-            g.gain.linearRampToValueAtTime(0, t + dur + 3);
-            osc.connect(lp).connect(g).connect(musicBus);
-            osc.start(t);
-            osc.stop(t + dur + 3.5);
-        });
-        // a sparse high bell note now and then
-        if (Math.random() < 0.6) {
-            const bt = t + 3 + Math.random() * 6;
-            const osc = ctx.createOscillator();
-            osc.frequency.value = chord[2] * 2;
-            const g = ctx.createGain();
-            g.gain.setValueAtTime(0, bt);
-            g.gain.linearRampToValueAtTime(0.012, bt + 0.02);
-            g.gain.exponentialRampToValueAtTime(0.0001, bt + 4);
-            osc.connect(g).connect(musicBus);
-            osc.start(bt);
-            osc.stop(bt + 4.2);
-        }
-        timers.push(setTimeout(play, (dur - 2) * 1000));
+        theme.play(bus, chord, ctx.currentTime + 0.05, theme.dur);
+        timers.push(setTimeout(play, (theme.dur - 2) * 1000));
     };
     play();
+}
+
+/** Crossfade to the current theme. */
+function restartMusic() {
+    if (!ctx) return;
+    const old = themeBus;
+    if (old) {
+        old.gain.setTargetAtTime(0, ctx.currentTime, 1.2);
+        setTimeout(() => old.disconnect(), 8000);
+    }
+    startMusic();
 }
 
 function applySettings() {
@@ -240,7 +333,9 @@ export function initAmbience() {
 }
 
 export function updateSoundSettings(patch) {
+    const themeChanged = patch.theme !== undefined && patch.theme !== settings.theme;
     settings = { ...settings, ...patch };
+    if (themeChanged) restartMusic();
     saveSettings(settings);
     if (settings.enabled && !started) start();
     applySettings();

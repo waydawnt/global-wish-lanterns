@@ -4,7 +4,7 @@ import { io } from 'socket.io-client';
 import { API_URL } from './config';
 import { attachSocket, markSent, subscribe } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
-import { initAmbience, getSoundSettings, updateSoundSettings } from './ambience';
+import { initAmbience, getSoundSettings, updateSoundSettings, setFestiveDefault, MUSIC_THEMES } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
 import { getActiveFestival } from './festivals';
 import LanternMaker from './components/LanternMaker';
@@ -58,6 +58,67 @@ async function fetchWish(id) {
     return { ...(await res.json()), _id: id };
 }
 
+async function fetchJson(path) {
+    const res = await fetch(`${API_URL}${path}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+}
+
+// Coarse place for "lanterns rose from ...": only the time-zone city.
+function timeZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; }
+}
+
+function listPlaces(places) {
+    if (places.length <= 1) return places[0] || '';
+    return `${places.slice(0, -1).join(', ')} and ${places[places.length - 1]}`;
+}
+
+// Lanterns released together: remembered for the anniversary.
+const TOGETHER_KEY = 'gwl-together';
+function getTogether() {
+    try { return JSON.parse(localStorage.getItem(TOGETHER_KEY)) || []; } catch { return []; }
+}
+function saveTogether(entry) {
+    const list = getTogether().filter(x => x.id !== entry.id);
+    list.push(entry);
+    try { localStorage.setItem(TOGETHER_KEY, JSON.stringify(list.slice(-20))); } catch { /* ignore */ }
+}
+/** Lanterns released together on this day in an earlier year. */
+function anniversariesToday(now = new Date()) {
+    return getTogether().filter(e => {
+        const d = new Date(e.date);
+        return d.getMonth() === now.getMonth() && d.getDate() === now.getDate() && d.getFullYear() < now.getFullYear();
+    });
+}
+
+/** A yearly calendar reminder (.ics) pointing back at the lantern. */
+function downloadReminder(entry) {
+    const d = new Date(entry.date);
+    const next = new Date(d.getFullYear() + 1, d.getMonth(), d.getDate());
+    const ymd = (x) => `${x.getFullYear()}${String(x.getMonth() + 1).padStart(2, '0')}${String(x.getDate()).padStart(2, '0')}`;
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const url = shareLink(entry.id);
+    const esc = (t) => t.replace(/[\\;,]/g, (c) => `\\${c}`);
+    const ics = [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Global Wishes//Lantern anniversary//EN',
+        'BEGIN:VEVENT',
+        `UID:${entry.id}@globalwishes.in`,
+        `DTSTAMP:${stamp}`,
+        `DTSTART;VALUE=DATE:${ymd(next)}`,
+        'RRULE:FREQ=YEARLY',
+        `SUMMARY:${esc(`Our lantern 💞 ${entry.names}`)}`,
+        `DESCRIPTION:${esc(`On ${d.toLocaleDateString()} you released a lantern together. It is still floating: ${url}`)}`,
+        `URL:${url}`,
+        'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+    a.download = 'our-lantern.ics';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 function makeNonce() {
     return Math.random().toString(36).slice(2, 12).padEnd(8, '0');
 }
@@ -94,6 +155,22 @@ function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, 
                     <div className="quality-title">Sound</div>
                     <Toggle checked={sound.enabled} onChange={(v) => onSound({ enabled: v })}>Nature sounds</Toggle>
                     <Toggle checked={sound.music} onChange={(v) => onSound({ music: v })}>Soft music</Toggle>
+                    {sound.music && (
+                        <div className="theme-chips" role="radiogroup" aria-label="Music">
+                            {MUSIC_THEMES.map(t => (
+                                <button
+                                    key={t.id}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={(sound.theme || 'auto') === t.id}
+                                    className={`chip ${(sound.theme || 'auto') === t.id ? 'selected' : ''}`}
+                                    onClick={() => onSound({ theme: t.id })}
+                                >
+                                    {t.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     <input
                         className="settings-slider"
                         type="range" min="0" max="1" step="0.05"
@@ -148,13 +225,19 @@ function MainWorld() {
     const [following, setFollowing] = useState(false);
     const [hasOwn, setHasOwn] = useState(() => getMine().length > 0);
     const [lastOwnId, setLastOwnId] = useState(() => getMine().slice(-1)[0] || null);
+    const [lastTogether, setLastTogether] = useState(() => {
+        const last = getTogether().slice(-1)[0];
+        return last && last.id === getMine().slice(-1)[0] ? last : null;
+    });
+    const [nightWish, setNightWish] = useState(null);
+    const pendingTogether = useRef(null);
     const lastRelease = useRef(0);
     const toastTimer = useRef(0);
 
-    const showToast = useCallback((text) => {
+    const showToast = useCallback((text, ms = 5000) => {
         setToast(text);
         clearTimeout(toastTimer.current);
-        toastTimer.current = setTimeout(() => setToast(''), 5000);
+        toastTimer.current = setTimeout(() => setToast(''), ms);
     }, []);
 
     useEffect(() => {
@@ -180,8 +263,19 @@ function MainWorld() {
         if (event.type === 'add' && event.own && event.wish?._id) {
             saveMine(event.wish._id);
             setLastOwnId(event.wish._id);
+            const t = pendingTogether.current;
+            pendingTogether.current = null;
+            if (t) {
+                const entry = { ...t, id: event.wish._id };
+                saveTogether(entry);
+                setLastTogether(entry);
+            } else {
+                setLastTogether(null);
+            }
         }
     }), []);
+
+    useEffect(() => { setFestiveDefault(!!festival); }, [festival]);
 
     // Once the scene is up: bring back your recent lanterns, and if this page
     // was opened from a shared link, release that lantern in front of you.
@@ -195,7 +289,26 @@ function MainWorld() {
                     if (!cancelled) worldApi.current?.addMine(wish);
                 } catch { /* deleted or offline: skip */ }
             }
+            // the wish of the night (chosen by the admin)
+            fetchJson('/api/featured').then((wish) => {
+                if (cancelled || !wish) return;
+                setNightWish(wish);
+                worldApi.current?.setWishOfNight(wish);
+            }).catch(() => { /* offline: skip */ });
+
             const shared = sharedLanternId();
+            // a lantern released together, a year (or more) ago today
+            const anniversary = !shared && anniversariesToday().slice(-1)[0];
+            if (anniversary) {
+                try {
+                    const wish = await fetchWish(anniversary.id);
+                    if (cancelled) return;
+                    worldApi.current?.addMine(wish);
+                    const years = new Date().getFullYear() - new Date(anniversary.date).getFullYear();
+                    showToast(`${years === 1 ? 'One year' : `${years} years`} ago today, ${anniversary.names} released this lantern together 💞 It is still floating.`, 10000);
+                    setTimeout(() => worldApi.current?.followWish(anniversary.id), 1500);
+                } catch { /* deleted or offline */ }
+            }
             if (shared) {
                 try {
                     const wish = await fetchWish(shared);
@@ -297,7 +410,21 @@ function MainWorld() {
         const p = together ? partner.trim() : '';
         const name = (a && p ? `${a} & ${p}` : a || p || 'Anonymous').slice(0, 40);
         markSent(text, nonce);
-        socket.emit('send_wish', { message: text, author: name, style, nonce });
+        socket.emit('send_wish', { message: text, author: name, style, nonce, tz: timeZone() });
+        pendingTogether.current = together && a && p ? { names: `${a} & ${p}`, date: new Date().toISOString() } : null;
+        // "your wish is not alone": once the lantern is up, say who else is out tonight
+        setTimeout(async () => {
+            try {
+                const st = await fetchJson('/api/stats/recent');
+                const others = Math.max(0, st.lastHour - 1);
+                const places = st.places.slice(0, 3);
+                if (others > 0) {
+                    showToast(`You are not alone 🏮 ${others} other lantern${others === 1 ? '' : 's'} rose in the last hour${places.length ? `, from ${listPlaces(places)}` : ''}.`, 8000);
+                } else if (st.lastDay > 1) {
+                    showToast(`You are not alone 🏮 ${st.lastDay - 1} other lanterns rose today${places.length ? `, from ${listPlaces(places)}` : ''}.`, 8000);
+                }
+            } catch { /* offline: skip */ }
+        }, 9000);
         worldApi.current?.releaseComposer({ message: text, author: name, style, createdAt: new Date().toISOString() });
         setMaking(false);
         setMessage('');
@@ -347,6 +474,17 @@ function MainWorld() {
                         <div className="lantern-count">
                             Global Wishes: {lanternCount}
                         </div>
+                        {nightWish && !making && (
+                            <button
+                                className="chip-btn night-chip"
+                                onClick={() => {
+                                    worldApi.current?.followWishOfNight();
+                                    setTimeout(() => setSelectedWish({ ...formatWish(nightWish), night: true }), 2200);
+                                }}
+                            >
+                                ✨ Wish of the night
+                            </button>
+                        )}
                         {festival && (
                             <div className="festival-greeting">
                                 <span aria-hidden="true">{festival.icon}</span> {festival.greeting}
@@ -368,6 +506,15 @@ function MainWorld() {
                                     </button>
                                     {lastOwnId && !following && (
                                         <button className="chip-btn" onClick={share}>🔗 Share</button>
+                                    )}
+                                    {lastTogether && !following && (
+                                        <button
+                                            className="chip-btn"
+                                            onClick={() => { downloadReminder(lastTogether); showToast('Add it to your calendar: next year it will bring you back to your lantern 💞'); }}
+                                            title="A yearly reminder to visit your lantern together"
+                                        >
+                                            📅 Next year
+                                        </button>
                                     )}
                                 </div>
                             )}
@@ -412,6 +559,7 @@ function MainWorld() {
             {selectedWish && (
                 <div className="popup-overlay" onClick={() => setSelectedWish(null)}>
                     <div className="popup-box" onClick={(e) => e.stopPropagation()}>
+                        {selectedWish.night && <p className="popup-kicker">✨ Wish of the night</p>}
                         <p className="popup-message">“{selectedWish.message}”</p>
                         <p className="popup-author">— {selectedWish.author}</p>
                         <p className="popup-when">{selectedWish.when}</p>
