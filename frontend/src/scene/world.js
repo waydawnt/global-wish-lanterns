@@ -54,9 +54,12 @@ const FilmShader = {
     `,
 };
 
-function initialPosition(viewer) {
-    const angle = Math.random() * Math.PI * 2;
-    const radius = 14 + Math.pow(Math.random(), 1.6) * 650;
+function initialPosition(viewer, frontBias = 0) {
+    // Phones see a narrow slice of the sky: put more lanterns in front of
+    // the pier (towards -z), and nearer, so the screen feels full.
+    const front = Math.random() < frontBias;
+    const angle = front ? -Math.PI / 2 + (Math.random() - 0.5) * 1.3 : Math.random() * Math.PI * 2;
+    const radius = front ? 28 + Math.pow(Math.random(), 1.6) * 320 : 14 + Math.pow(Math.random(), 1.6) * 650;
     const y = 2 + Math.random() * (25 + radius * 0.33); // spread below their burn-out ceilings
     return new THREE.Vector3(viewer.x + Math.cos(angle) * radius, y, viewer.z + Math.sin(angle) * radius);
 }
@@ -67,7 +70,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     // --- Renderer ------------------------------------------------------------
     const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
-    let dpr = Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio);
+    let dpr = Math.min(window.devicePixelRatio || 1, tier.startPixelRatio || tier.maxPixelRatio);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width(), height());
     renderer.toneMapping = THREE.NeutralToneMapping; // keeps lantern hues saturated
@@ -127,9 +130,12 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             controls.minPolarAngle = THREE.MathUtils.degToRad(22);
             controls.maxPolarAngle = THREE.MathUtils.degToRad(100);
         } else {
-            camera.fov = 60;
+            // portrait phones: wider view, tilted up, so the screen is mostly
+            // sky and lanterns with the pier as a small foreground
+            const portrait = height() > width() * 1.05;
+            camera.fov = portrait ? 74 : 60;
             camera.position.copy(EYE);
-            const lookDir = new THREE.Vector3(0.05, 0.12, -1).normalize();
+            const lookDir = new THREE.Vector3(0.05, portrait ? 0.3 : 0.12, -1).normalize();
             controls.target.copy(EYE).addScaledVector(lookDir, 0.01);
             controls.enableZoom = false;
             controls.enablePan = false;
@@ -155,7 +161,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
     // --- World ---------------------------------------------------------------
-    const sky = createSky();
+    const sky = createSky({ renderer, baked: !!tier.bakedSky });
     scene.add(sky.mesh);
 
     const hills = createHills();
@@ -174,12 +180,18 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     scene.add(structures.group);
     const vegetation = createVegetation(tier);
     scene.add(vegetation.group);
+    if (tier.reflectVegetation === false) {
+        // layer 2: seen by the main camera, skipped by the water's mirror
+        // camera (which only draws layer 0)
+        vegetation.group.traverse(o => o.layers.set(2));
+        camera.layers.enable(2);
+    }
 
     const water = createWater(renderer, tier, RIPPLE_CENTER);
     scene.add(water.mesh);
 
-    const radialSegments = tier.name === 'low' ? 12 : 24;
-    lanterns = new LanternSystem(tier.maxLanterns, { radialSegments });
+    const radialSegments = { low: 12, phone: 16 }[tier.name] ?? 24;
+    lanterns = new LanternSystem(tier.maxLanterns, { radialSegments, halo: !!tier.halo, minPx: tier.minLanternPx });
     scene.add(lanterns.group);
 
     // The lantern you are making, standing on the pier, and the warm light
@@ -200,7 +212,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     // Festival sky: snow and fireworks, scaled by quality tier.
     const sky_ = festival?.sky || {};
-    const snow = sky_.snow ? createSnow({ low: 500, medium: 1500, high: 3000, ultra: 5000 }[tier.name] ?? 1500) : null;
+    const snow = sky_.snow ? createSnow({ phone: 700, low: 500, medium: 1500, high: 3000, ultra: 5000 }[tier.name] ?? 1500) : null;
     if (snow) scene.add(snow.points);
     const fireworks = sky_.fireworks ? createFireworks(tier, EYE) : null;
     if (fireworks) scene.add(fireworks.points);
@@ -213,6 +225,17 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     };
     setCameraMode(initialCameraMode); // also sets the viewport uniforms
 
+    // Welcome: open looking down at the lanterns mirrored in the lake, then
+    // tilt up to the sky. Any touch ends it; skipped for shared links (that
+    // lantern gets the camera instead).
+    let intro = null;
+    if (cameraMode === 'shore' && !/[?&]w=/.test(window.location.search)) {
+        const to = controls.target.clone().sub(camera.position).normalize();
+        const from = to.clone().setY(-0.32).normalize();
+        intro = { t: -0.6, from, to, dir: new THREE.Vector3() };
+        controls.target.copy(camera.position).addScaledVector(from, 0.01);
+    }
+
     // --- Post-processing -----------------------------------------------------
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: tier.msaa });
     const composer = new EffectComposer(renderer, rt);
@@ -223,7 +246,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const bloom = new UnrealBloomPass(new THREE.Vector2(width(), height()), 0.65, 0.5, 1.0);
     const bloomSetSize = bloom.setSize.bind(bloom);
     bloom.setSize = (w, h) => bloomSetSize(Math.round(w * tier.bloomScale), Math.round(h * tier.bloomScale));
-    composer.addPass(bloom);
+    if (tier.bloom !== false) composer.addPass(bloom); // phones: per-lantern halos instead
     composer.addPass(new OutputPass());
 
     let film = null;
@@ -255,6 +278,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     }
 
     const onPointerDown = (e) => {
+        if (intro) { intro = null; } // the viewer takes over
         downX = lastX = e.clientX; downY = e.clientY;
         dragging = maker.active && !maker.releasing;
         if (follow.item) stopFollow(); // any touch ends the chase cam
@@ -325,7 +349,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
                 fadeIn: 2,
             });
         } else {
-            lanterns.add(wish, { position: initialPosition(EYE), fadeIn: 2 + Math.random() * 4 });
+            lanterns.add(wish, { position: initialPosition(EYE, tier.frontBias || 0), fadeIn: 2 + Math.random() * 4 });
         }
     }
 
@@ -411,6 +435,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     }
 
     function enterComposer(style, name) {
+        intro = null;
         if (follow.item) { follow.item = null; onFollowChange?.(false); restoreFollowPoseInstantly(); }
         if (maker.active) { hero.setStyle(style, name); return; }
         maker.active = true;
@@ -461,6 +486,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     }
 
     function followLantern(item) {
+        intro = null;
         if (!item || (maker.active && !maker.releasing)) return false;
         if (maker.releasing) {
             // take over from the release animation; return to the pre-maker view later
@@ -637,6 +663,9 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     let animationId = 0;
     let nextAmbientDrop = 2;
     let frames = 0, statTime = 0, goodWindows = 0;
+    // Phones: if 60 fps is out of reach, settle at a steady 30 (smoother and
+    // cooler than a ragged 40-50) and keep resolution as high as 30 allows.
+    let frameCap = 0, slowWindows = 0, lastRender = 0, raiseBlockedUntil = 0;
 
     function applyPixelRatio(next) {
         dpr = next;
@@ -648,6 +677,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     function frame(timestamp) {
         animationId = requestAnimationFrame(frame);
+        if (frameCap && timestamp - lastRender < 1000 / frameCap - 4) return;
+        lastRender = timestamp;
         timer.update(timestamp);
         const dt = Math.min(timer.getDelta(), 0.1);
         elapsed += dt;
@@ -668,6 +699,13 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         } else if (maker.anim) {
             if (maker.anim(dt) === false && !maker.active) maker.anim = null;
         } else if (!maker.active) {
+            if (intro && cameraMode === 'shore') {
+                intro.t += dt / 3.4;
+                const k = smooth(THREE.MathUtils.clamp(intro.t, 0, 1));
+                intro.dir.lerpVectors(intro.from, intro.to, k).normalize();
+                controls.target.copy(camera.position).addScaledVector(intro.dir, 0.01);
+                if (intro.t >= 1) intro = null;
+            }
             controls.update();
             if (cameraMode === 'free') camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.6, 110);
         }
@@ -718,19 +756,26 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             const fps = frames / statTime;
             frames = 0;
             statTime = 0;
-            if (fps < tier.targetFps * 0.9 && dpr > tier.minPixelRatio) {
-                applyPixelRatio(Math.max(tier.minPixelRatio, +(dpr - 0.1).toFixed(2)));
+            if (tier.adaptiveCap && !frameCap) {
+                slowWindows = fps < 50 ? slowWindows + 1 : 0;
+                if (slowWindows >= 2) frameCap = 30;
+            }
+            const target = frameCap || tier.targetFps;
+            if (fps < target * 0.9 && dpr > tier.minPixelRatio) {
+                const step = fps < target * 0.6 ? 0.25 : 0.1; // far behind: step faster
+                applyPixelRatio(Math.max(tier.minPixelRatio, +(dpr - step).toFixed(2)));
                 goodWindows = 0;
-            } else if (fps >= Math.min(tier.targetFps + 4, 58)) {
+                raiseBlockedUntil = elapsed + 30; // don't bounce straight back up
+            } else if (frameCap ? fps >= frameCap - 0.5 : fps >= Math.min(tier.targetFps + 4, 58)) {
                 const cap = Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio);
-                if (++goodWindows >= 3 && dpr < cap) {
+                if (++goodWindows >= (frameCap ? 5 : 3) && dpr < cap && elapsed > raiseBlockedUntil) {
                     applyPixelRatio(Math.min(cap, +(dpr + 0.1).toFixed(2)));
                     goodWindows = 0;
                 }
             } else {
                 goodWindows = 0;
             }
-            onStats?.({ fps: Math.round(fps), dpr, tier: tier.name, lanterns: lanterns.count });
+            onStats?.({ fps: Math.round(fps), dpr, tier: tier.name, lanterns: lanterns.count, cap: frameCap });
         }
     }
     frame();
@@ -740,6 +785,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     // --- Resize & cleanup ----------------------------------------------------
     const onResize = () => {
+        // rotating a phone: switch between the portrait and landscape view
+        if (cameraMode === 'shore' && !maker.active && !follow.item) camera.fov = height() > width() * 1.05 ? 74 : 60;
         camera.aspect = width() / height();
         camera.updateProjectionMatrix();
         renderer.setSize(width(), height());

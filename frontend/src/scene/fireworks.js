@@ -40,7 +40,7 @@ void main() {
 `;
 
 export function createFireworks(tier, viewer) {
-    const perBurst = { low: 50, medium: 110, high: 180, ultra: 260 }[tier.name] ?? 110;
+    const perBurst = { phone: 60, low: 50, medium: 110, high: 180, ultra: 260 }[tier.name] ?? 110;
     const capacity = perBurst * 6;
     const pos = new Float32Array(capacity * 3);
     const col = new Float32Array(capacity * 3);

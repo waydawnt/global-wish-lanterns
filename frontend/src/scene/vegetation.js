@@ -105,7 +105,7 @@ export function createVegetation(tier) {
     const group = new THREE.Group();
     group.name = 'vegetation';
     const uniforms = { uTime: { value: 0 } };
-    const scale = { low: 0.35, medium: 0.7, high: 1, ultra: 1.4 }[tier.name] ?? 1;
+    const scale = tier.vegetationScale ?? { low: 0.35, medium: 0.7, high: 1, ultra: 1.4 }[tier.name] ?? 1;
     const disposables = [];
 
     // --- Reeds & cattails in clumps along the shallows ---------------------

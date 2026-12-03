@@ -422,6 +422,64 @@ void main() {
 }
 `;
 
+// --------------------------------------------------------------- halo
+// Phones skip the full-screen bloom pass; instead every lantern draws a soft
+// camera-facing glow (one quad per lantern, additive), sized in world units up
+// close and kept at a few pixels far away so distant lanterns still sparkle.
+const haloVertex = /* glsl */ `
+attribute vec3 aFlame;
+attribute vec3 aSeed;
+uniform float uPixelAngle;
+uniform float uHaloPx;
+varying vec2 vUv;
+varying vec3 vCol;
+varying float vI;
+void main() {
+    vec4 c = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, ${(LANTERN_HEIGHT * 0.42).toFixed(3)}, 0.0, 1.0);
+    float s = length(instanceMatrix[0].xyz);
+    float dist = max(-c.z, 0.1);
+    float world = ${(LANTERN_HEIGHT * 2.0).toFixed(3)} * s;
+    float size = max(world, uHaloPx * dist * uPixelAngle);
+    // enlarged (far) halos get dimmer so they don't outshine near ones
+    vI = aSeed.y * mix(0.45, 1.0, clamp(world / size, 0.0, 1.0));
+    c.xy += position.xy * size;
+    gl_Position = projectionMatrix * c;
+    vUv = position.xy * 2.0;
+    vCol = aFlame;
+}
+`;
+
+const haloFragment = /* glsl */ `
+uniform float uTime;
+varying vec2 vUv;
+varying vec3 vCol;
+varying float vI;
+void main() {
+    float r2 = dot(vUv, vUv);
+    if (r2 >= 1.0) discard;
+    float g = (exp(-r2 * 12.0) * 0.75 + exp(-r2 * 4.0) * 0.12) * (1.0 - r2);
+    vec3 col = mix(vec3(1.0, 0.52, 0.18), vCol, 0.45);
+    gl_FragColor = vec4(col * g * vI * 0.8, 1.0);
+}
+`;
+
+let haloGeometry = null;
+export function getHaloGeometry() {
+    if (!haloGeometry) haloGeometry = new THREE.PlaneGeometry(1, 1);
+    return haloGeometry;
+}
+
+export function createHaloMaterial(shared) {
+    return new THREE.ShaderMaterial({
+        vertexShader: haloVertex,
+        fragmentShader: haloFragment,
+        uniforms: { ...shared, uHaloPx: { value: 7 } },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+    });
+}
+
 /** Uniforms shared by every lantern batch (time, screen size). */
 export function createSharedUniforms() {
     return {

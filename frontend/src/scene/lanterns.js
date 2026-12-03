@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
     LANTERN_HEIGHT, SHAPE_DEFS, getShapeGeometry, getFlameGeometry, disposeGeometryCache,
-    createSharedUniforms, createLanternMaterials,
+    createSharedUniforms, getHaloGeometry, createHaloMaterial, createLanternMaterials,
 } from './lanternMesh.js';
 import { SHAPES, PAPER_BY_ID, FLAME_BY_ID, PATTERN_BY_ID, styleForWish, normalizeStyle } from '../lanternStyles.js';
 
@@ -27,7 +27,7 @@ function styleAttributes(style) {
 }
 
 class ShapeBatch {
-    constructor(shape, capacity, radialSegments, shared) {
+    constructor(shape, capacity, radialSegments, shared, { halo = false } = {}) {
         this.shape = shape;
         this.capacity = capacity;
         this.count = 0;
@@ -55,6 +55,17 @@ class ShapeBatch {
         this.flames.instanceMatrix = this.shell.instanceMatrix; // share transforms
         this.flames.frustumCulled = false;
         this.flames.count = 0;
+        this.halos = null;
+        if (halo) {
+            const haloGeo = getHaloGeometry().clone();
+            haloGeo.setAttribute('aFlame', this.flame);
+            haloGeo.setAttribute('aSeed', this.seed);
+            this.halos = new THREE.InstancedMesh(haloGeo, createHaloMaterial(shared), capacity);
+            this.halos.instanceMatrix = this.shell.instanceMatrix;
+            this.halos.frustumCulled = false;
+            this.halos.count = 0;
+            this.halos.renderOrder = 2; // after the lanterns themselves
+        }
     }
 
     add(item, attrs, brightness) {
@@ -88,12 +99,14 @@ class ShapeBatch {
     markDirty() {
         this.tint.needsUpdate = this.flame.needsUpdate = this.seed.needsUpdate = true;
         this.shell.count = this.flames.count = this.count;
+        if (this.halos) this.halos.count = this.count;
     }
 
     clear() {
         this.items.fill(undefined);
         this.count = 0;
         this.shell.count = this.flames.count = 0;
+        if (this.halos) this.halos.count = 0;
     }
 
     dispose() {
@@ -103,11 +116,16 @@ class ShapeBatch {
         this.flames.material.dispose();
         this.shell.dispose();
         this.flames.dispose();
+        if (this.halos) {
+            this.halos.geometry.dispose();
+            this.halos.material.dispose();
+            this.halos.dispose();
+        }
     }
 }
 
 export class LanternSystem {
-    constructor(capacity, { radialSegments = 24 } = {}) {
+    constructor(capacity, { radialSegments = 24, halo = false, minPx } = {}) {
         this.capacity = capacity;
         this.count = 0;
         this.next = 0; // ring-buffer cursor once full
@@ -116,13 +134,15 @@ export class LanternSystem {
         this.radialSegments = radialSegments;
 
         this.shared = createSharedUniforms();
+        if (minPx) this.shared.uMinPx.value = minPx;
         this.uniforms = this.shared;
         this.group = new THREE.Group();
         this.batches = {};
         for (const { id } of SHAPES) {
-            const b = new ShapeBatch(id, capacity, radialSegments, this.shared);
+            const b = new ShapeBatch(id, capacity, radialSegments, this.shared, { halo });
             this.batches[id] = b;
             this.group.add(b.shell, b.flames);
+            if (b.halos) this.group.add(b.halos);
         }
     }
 

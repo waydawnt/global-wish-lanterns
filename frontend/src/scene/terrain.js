@@ -54,7 +54,7 @@ export function terrainHeight(x, z) {
 }
 
 export function createTerrain(tier) {
-    const N = tier.name === 'low' ? 110 : 190;
+    const N = tier.name === 'low' || tier.name === 'phone' ? 110 : 190;
     const R = 470; // edge sits just behind the treeline ring (radius 420)
     const positions = [];
     const colors = [];

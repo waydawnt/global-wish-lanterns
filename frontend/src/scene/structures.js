@@ -82,7 +82,7 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
     const group = new THREE.Group();
     group.name = 'structures';
 
-    const anisotropy = Math.min(tier.name === 'low' ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(tier.name === 'low' || tier.name === 'phone' ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
     const texLoader = new THREE.TextureLoader();
     const woodMap = loadTexture(texLoader, `${BASE}textures/wood_albedo.jpg`, true, anisotropy);
     const woodNormal = loadTexture(texLoader, `${BASE}textures/wood_normal.jpg`, false, anisotropy);
@@ -140,7 +140,7 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
             a.getWorldPosition(glassMaterial.uniforms.uCenters.value[i]);
         });
         glassMaterial.uniforms.uCount.value = Math.min(anchors.length, MAX_LANTERNS);
-        const pierCount = tier.name === 'low' ? 1 : 2;
+        const pierCount = tier.name === 'low' || tier.name === 'phone' ? 1 : 2;
         [...pier.slice(0, pierCount), ...bridge].forEach((a, i) => {
             const isPier = a.name.startsWith('Light_Pier');
             const light = new THREE.PointLight(0xffa155, isPier ? 4.0 : 6.0, isPier ? 12 : 16, 2);

@@ -21,14 +21,39 @@ void main() {
 }
 `;
 
+// The Milky Way's smooth structure: x = brightness, y = wide band, z = spine.
+// Several 5-octave noise calls per pixel: on phones it is baked once into a
+// small cube texture (see createSky) and looked up instead.
+const MILKY_WAY_GLSL = /* glsl */ `
+vec3 milkyWay(vec3 dir) {
+    vec3 galN = normalize(vec3(0.42, 0.55, 0.72));
+    float bd = dot(dir, galN);
+    // warp the band edge so it is not a perfect stripe
+    bd += (fbm(dir * 2.2 + 7.0) - 0.5) * 0.12;
+    float band = exp(-bd * bd / 0.035);          // wide, soft outer glow
+    float spine = exp(-bd * bd / 0.006);         // brighter inner river
+    float structure = fbm(dir * 3.0 + 3.0);
+    float clumps = fbm(dir * 11.0 + 1.3);
+    float dust = fbm(dir * 6.5 + 11.0);
+    // dark dust lanes along the spine, blended with a wide smoothstep
+    float lanes = 1.0 - 0.6 * spine * smoothstep(0.35, 0.75, dust);
+    float mw = (band * (0.35 + 0.65 * structure) + spine * clumps * 0.9) * lanes;
+    return vec3(mw, band, spine);
+}
+`;
+
 const fragmentShader = /* glsl */ `
 uniform float uTime;
+#ifdef BAKED_MW
+uniform samplerCube uMilkyWay;
+#endif
 uniform vec3 uMoonDir;
 uniform float uMoonPhase;
 uniform vec3 uHorizon;
 varying vec3 vDir;
 
 ${NOISE_GLSL}
+${MILKY_WAY_GLSL}
 
 const float PI = 3.14159265;
 
@@ -75,19 +100,13 @@ void main() {
     // Milky Way: a tilted band with clumpy structure and dark dust lanes.
     // Everything is built from smooth functions so the band fades softly into
     // the surrounding sky with no visible edge.
-    vec3 galN = normalize(vec3(0.42, 0.55, 0.72));
-    float bd = dot(dir, galN);
-    // warp the band edge so it is not a perfect stripe
-    bd += (fbm(dir * 2.2 + 7.0) - 0.5) * 0.12;
-    float band = exp(-bd * bd / 0.035);          // wide, soft outer glow
-    float spine = exp(-bd * bd / 0.006);         // brighter inner river
-    float structure = fbm(dir * 3.0 + 3.0);
-    float clumps = fbm(dir * 11.0 + 1.3);
-    float dust = fbm(dir * 6.5 + 11.0);
+#ifdef BAKED_MW
+    vec3 m = textureCube(uMilkyWay, dir).rgb * vec3(2.0, 1.0, 1.0);
+#else
+    vec3 m = milkyWay(dir);
+#endif
+    float mw = m.x, band = m.y, spine = m.z;
     float core = pow(max(dot(dir, normalize(vec3(-0.6, 0.25, -0.75))), 0.0), 4.0);
-    // dark dust lanes along the spine, blended with a wide smoothstep
-    float lanes = 1.0 - 0.6 * spine * smoothstep(0.35, 0.75, dust);
-    float mw = (band * (0.35 + 0.65 * structure) + spine * clumps * 0.9) * lanes;
     vec3 mwCol = mix(vec3(0.50, 0.58, 0.80), vec3(1.0, 0.82, 0.62), core * 0.85);
     col += mwCol * mw * (0.022 + core * 0.05) * extinction;
 
@@ -133,12 +152,45 @@ void main() {
 }
 `;
 
-export function createSky() {
+/** Render the Milky Way structure once into a cube texture. */
+function bakeMilkyWay(renderer, size = 512) {
+    const target = new THREE.WebGLCubeRenderTarget(size, {
+        generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter,
+        magFilter: THREE.LinearFilter,
+    });
+    const material = new THREE.ShaderMaterial({
+        vertexShader: `varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `varying vec3 vDir;
+${NOISE_GLSL}
+${MILKY_WAY_GLSL}
+void main() { vec3 m = milkyWay(normalize(vDir)); gl_FragColor = vec4(m.x * 0.5, m.y, m.z, 1.0); }`,
+        side: THREE.BackSide,
+        depthWrite: false,
+        depthTest: false,
+    });
+    const geometry = new THREE.BoxGeometry(2, 2, 2);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(geometry, material));
+    const cam = new THREE.CubeCamera(0.1, 10, target);
+    const prevTone = renderer.toneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
+    cam.update(renderer, scene);
+    renderer.toneMapping = prevTone;
+    geometry.dispose();
+    material.dispose();
+    return target;
+}
+
+export function createSky({ renderer = null, baked = false } = {}) {
     const geometry = new THREE.SphereGeometry(1, 64, 32);
+    const bakedTarget = baked && renderer ? bakeMilkyWay(renderer) : null;
     const material = new THREE.ShaderMaterial({
         vertexShader,
         fragmentShader,
+        defines: bakedTarget ? { BAKED_MW: '' } : {},
         uniforms: {
+            uMilkyWay: { value: bakedTarget ? bakedTarget.texture : null },
             uTime: { value: 0 },
             uMoonDir: { value: new THREE.Vector3(0.32, 0.36, -0.88).normalize() },
             uMoonPhase: { value: moonPhase() },
@@ -164,6 +216,6 @@ export function createSky() {
         mesh,
         moonDir: material.uniforms.uMoonDir.value,
         update(time) { material.uniforms.uTime.value = time; },
-        dispose() { geometry.dispose(); material.dispose(); },
+        dispose() { geometry.dispose(); material.dispose(); bakedTarget?.dispose(); },
     };
 }
