@@ -16,6 +16,9 @@ import { playPlip } from '../ambience.js';
 import { createTerrain } from './terrain.js';
 import { createStructures } from './structures.js';
 import { createVegetation } from './vegetation.js';
+import { createSnow } from './snow.js';
+import { createFireworks } from './fireworks.js';
+import { secondsToNewYear } from '../festivals.js';
 
 const EYE = new THREE.Vector3(0, 2.0, 7);   // standing on the pier, 1.6 m above the deck
 const RIPPLE_CENTER = new THREE.Vector2(0, -12); // open water beyond the pier end
@@ -58,7 +61,7 @@ function initialPosition(viewer) {
     return new THREE.Vector3(viewer.x + Math.cos(angle) * radius, y, viewer.z + Math.sin(angle) * radius);
 }
 
-export function createWorld(container, { tier, onLanternClick, onStats, cameraMode: initialCameraMode = 'shore' }) {
+export function createWorld(container, { tier, onLanternClick, onStats, cameraMode: initialCameraMode = 'shore', festival = null }) {
     const width = () => container.clientWidth || window.innerWidth;
     const height = () => container.clientHeight || window.innerHeight;
 
@@ -190,9 +193,19 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
 
     const fireflies = createFireflies(tier.fireflies, EYE);
     scene.add(fireflies.points);
+
+    // Festival sky: snow and fireworks, scaled by quality tier.
+    const sky_ = festival?.sky || {};
+    const snow = sky_.snow ? createSnow({ low: 500, medium: 1500, high: 3000, ultra: 5000 }[tier.name] ?? 1500) : null;
+    if (snow) scene.add(snow.points);
+    const fireworks = sky_.fireworks ? createFireworks(tier, EYE) : null;
+    if (fireworks) scene.add(fireworks.points);
+
     const updateViewportUniforms = () => {
         lanterns.setViewport(camera, height());
         fireflies.setScale(height() * dpr, camera.fov);
+        snow?.setScale(height() * dpr, camera.fov);
+        fireworks?.setScale(height() * dpr, camera.fov);
     };
     setCameraMode(initialCameraMode); // also sets the viewport uniforms
 
@@ -512,6 +525,19 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         labels.update(dt, lanterns, camera);
         water.update(elapsed, dt);
         fireflies.update(elapsed);
+        if (snow) {
+            snow.update(elapsed, camera);
+            // ultra: flakes landing on the lake leave the faintest rings
+            if (tier.name === 'ultra' && Math.random() < dt * 6) {
+                water.ripples.addDrop(RIPPLE_CENTER.x + (Math.random() - 0.5) * 50, RIPPLE_CENTER.y + (Math.random() - 0.5) * 50, 0.04, 0.006);
+            }
+        }
+        if (fireworks) {
+            // a gentle show all evening, a finale around local midnight
+            const toMidnight = secondsToNewYear();
+            fireworks.setIntensity(sky_.fireworks * (toMidnight <= 0 && toMidnight > -600 ? 4 : toMidnight < 60 && toMidnight > 0 ? 2 : 1));
+            fireworks.update(dt);
+        }
         structures.update(elapsed);
         vegetation.update(elapsed);
         if (film) film.uniforms.uTime.value = elapsed;
@@ -572,6 +598,8 @@ export function createWorld(container, { tier, onLanternClick, onStats, cameraMo
         hero.dispose();
         labels.dispose();
         fireflies.dispose();
+        snow?.dispose();
+        fireworks?.dispose();
         terrain.dispose();
         structures.dispose();
         vegetation.dispose();

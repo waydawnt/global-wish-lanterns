@@ -264,3 +264,23 @@ export function playPlip(strength = 1) {
     osc.start(t);
     osc.stop(t + 0.2);
 }
+
+/** Distant firework: a soft low thump arriving after `delay` seconds. */
+export function playBoom(strength = 1, delay = 0) {
+    if (!ctx || !settings.enabled) return;
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer(1.6, true);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(380, t);
+    lp.frequency.exponentialRampToValueAtTime(90, t + 1.2);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.22 * strength, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    src.connect(lp).connect(g).connect(master);
+    g.connect(reverb);
+    src.start(t);
+    src.stop(t + 1.6);
+}

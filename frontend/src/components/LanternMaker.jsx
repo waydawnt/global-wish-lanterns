@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { SHAPES, PAPERS, PATTERNS, FLAMES, randomStyle } from '../lanternStyles';
 
+const sameStyle = (a, b) => a.shape === b.shape && a.paper === b.paper && a.pattern === b.pattern && a.flame === b.flame;
+
 const SHAPE_ICONS = { classic: '🏮', lotus: '🪷', orb: '◯', star: '☆', heart: '♡' };
 
 function Swatches({ label, options, value, onChange }) {
@@ -52,7 +54,7 @@ function Chips({ label, options, value, onChange, icons }) {
  * The lantern maker panel. The lantern itself is rendered in the 3D scene
  * (standing on the pier); this panel only edits its style and the wish.
  */
-export default function LanternMaker({ style, onStyle, author, onAuthor, message, onMessage, error, onRelease, onClose }) {
+export default function LanternMaker({ style, onStyle, author, onAuthor, message, onMessage, error, onRelease, onClose, festival }) {
     const messageRef = useRef(null);
     useEffect(() => { messageRef.current?.focus({ preventScroll: true }); }, []);
     useEffect(() => {
@@ -91,6 +93,24 @@ export default function LanternMaker({ style, onStyle, author, onAuthor, message
                 value={author}
                 onChange={(e) => onAuthor(e.target.value)}
             />
+
+            {festival && (
+                <div className="maker-row">
+                    <div className="maker-label">{festival.icon} {festival.name} lanterns</div>
+                    <div className="maker-chips">
+                        {festival.presets.map(p => (
+                            <button
+                                key={p.label}
+                                type="button"
+                                className={`chip festival-chip ${sameStyle(style, p.style) ? 'selected' : ''}`}
+                                onClick={() => onStyle({ ...p.style })}
+                            >
+                                {p.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             <Chips label="Shape" options={SHAPES} value={style.shape} onChange={set('shape')} icons={SHAPE_ICONS} />
             <Swatches label="Paper" options={PAPERS} value={style.paper} onChange={set('paper')} />

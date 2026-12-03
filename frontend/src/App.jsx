@@ -6,6 +6,7 @@ import { attachSocket, markSent } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
 import { initAmbience, getSoundSettings, updateSoundSettings } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
+import { getActiveFestival } from './festivals';
 import LanternMaker from './components/LanternMaker';
 import './App.css';
 
@@ -113,6 +114,7 @@ function MainWorld() {
     const [cameraMode, setCameraMode] = useState(getCameraPreference);
     const [sound, setSound] = useState(getSoundSettings);
     const [making, setMaking] = useState(false);
+    const [festival] = useState(() => getActiveFestival());
     const [style, setStyle] = useState(getSavedStyle);
     const [makerError, setMakerError] = useState('');
     const [toast, setToast] = useState('');
@@ -217,6 +219,7 @@ function MainWorld() {
                     key={tier.name}
                     tier={tier}
                     cameraMode={cameraMode}
+                    festival={festival}
                     onLanternClick={handleLanternClick}
                     onLoaded={handleLoaded}
                     onStats={setStats}
@@ -226,8 +229,15 @@ function MainWorld() {
 
             {!isLoading && (
                 <div className="ui-container">
-                    <div className="lantern-count">
-                        Global Wishes: {lanternCount}
+                    <div className="top-bar">
+                        <div className="lantern-count">
+                            Global Wishes: {lanternCount}
+                        </div>
+                        {festival && (
+                            <div className="festival-greeting">
+                                <span aria-hidden="true">{festival.icon}</span> {festival.greeting}
+                            </div>
+                        )}
                     </div>
 
                     {!making && (
@@ -261,6 +271,7 @@ function MainWorld() {
                     error={makerError}
                     onRelease={release}
                     onClose={closeMaker}
+                    festival={festival}
                 />
             )}
 

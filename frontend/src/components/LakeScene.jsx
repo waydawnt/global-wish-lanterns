@@ -4,7 +4,7 @@ import { getWishes, subscribe } from '../wishStore.js';
 
 // Thin React wrapper around the Three.js world. Remount (change `tier`) to
 // rebuild the scene at a different quality.
-const LakeScene = ({ tier, cameraMode = 'shore', onLanternClick, onLoaded, onStats, apiRef }) => {
+const LakeScene = ({ tier, cameraMode = 'shore', festival = null, onLanternClick, onLoaded, onStats, apiRef }) => {
     const worldRef = useRef(null);
     const cameraModeRef = useRef(cameraMode);
     const mountRef = useRef(null);
@@ -23,6 +23,7 @@ const LakeScene = ({ tier, cameraMode = 'shore', onLanternClick, onLoaded, onSta
                 onLanternClick: (wish) => callbacks.current.onLanternClick?.(wish),
                 onStats: (s) => callbacks.current.onStats?.(s),
                 cameraMode: cameraModeRef.current,
+                festival,
             });
             worldRef.current = world;
             if (apiRef) apiRef.current = world;
@@ -48,7 +49,7 @@ const LakeScene = ({ tier, cameraMode = 'shore', onLanternClick, onLoaded, onSta
             worldRef.current = null;
             if (apiRef) apiRef.current = null;
         };
-    }, [tier, apiRef]);
+    }, [tier, apiRef, festival]);
 
     // Switch camera mode without rebuilding the scene.
     useEffect(() => {
