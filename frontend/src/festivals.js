@@ -1,8 +1,7 @@
 // Festival calendar. The active festival is chosen from the visitor's local
 // date (so New Year arrives at each visitor's own midnight) and, for regional
 // festivals, from the country the device is probably in (see region.js; this
-// never leaves the device). Visitors can switch to Off or a festival of their
-// choice in settings. Festivals only
+// never leaves the device). Festivals only
 // change the lanterns (suggested styles) and the sky (snow, fireworks), never
 // the scenery. Preview any festival with ?festival=<id>.
 //
@@ -175,20 +174,6 @@ export function getFestivalOverride() {
     }
 }
 
-// The visitor's own choice, kept on this device: 'auto' | 'off' | a festival id.
-const PREF_KEY = 'gwl-festival';
-export function getFestivalPreference() {
-    try {
-        const v = localStorage.getItem(PREF_KEY);
-        return v === 'off' || FESTIVALS.some(f => f.id === v) ? v : 'auto';
-    } catch {
-        return 'auto';
-    }
-}
-export function saveFestivalPreference(v) {
-    try { localStorage.setItem(PREF_KEY, v); } catch { /* private mode */ }
-}
-
 const inRegion = (f, country) => !f.regions || (!!country && f.regions.includes(country));
 
 /**
@@ -196,12 +181,10 @@ const inRegion = (f, country) => !f.regions || (!!country && f.regions.includes(
  * device's guessed country; regional festivals need a match, global ones
  * (no `regions`) show for everyone.
  */
-export function getActiveFestival(date = new Date(), country = null, preference = 'auto') {
+export function getActiveFestival(date = new Date(), country = null) {
     const override = getFestivalOverride();
     if (override === 'none') return null;
     if (override) return FESTIVALS.find(f => f.id === override);
-    if (preference === 'off') return null;
-    if (preference !== 'auto') return FESTIVALS.find(f => f.id === preference) || null;
     // New Year's Eve wins over an overlapping Hanukkah or Christmas.
     const active = FESTIVALS.filter(f => inRegion(f, country) && isActive(f, date));
     return active.find(f => f.id === 'new-year') || active[0] || null;

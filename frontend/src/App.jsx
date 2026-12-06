@@ -6,7 +6,7 @@ import { attachSocket, markSent, subscribe } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
 import { initAmbience, getSoundSettings, updateSoundSettings, setFestiveDefault, MUSIC_THEMES } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
-import { getActiveFestival, getFestivalPreference, saveFestivalPreference, FESTIVALS } from './festivals';
+import { getActiveFestival } from './festivals';
 import { getCountry } from './region';
 import LanternMaker from './components/LanternMaker';
 import './App.css';
@@ -131,7 +131,6 @@ function Toggle({ checked, onChange, children }) {
 }
 
 function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, sound, onSound }) {
-    const [festivalPref, setFestivalPref] = useState(getFestivalPreference);
     const [open, setOpen] = useState(false);
     return (
         <div className="quality-menu">
@@ -175,23 +174,6 @@ function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, 
                         aria-label="Volume"
                     />
 
-                    <div className="quality-title">Festival theme</div>
-                    <select
-                        className="settings-select"
-                        value={festivalPref}
-                        aria-label="Festival theme"
-                        onChange={(e) => {
-                            // the sky is built once, so apply by reloading
-                            saveFestivalPreference(e.target.value);
-                            setFestivalPref(e.target.value);
-                            window.location.reload();
-                        }}
-                    >
-                        <option value="auto">Auto (for your country)</option>
-                        <option value="off">Off</option>
-                        {FESTIVALS.map(f => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
-                    </select>
-
                     <div className="quality-title">Graphics</div>
                     {['auto', ...TIER_ORDER].map(name => (
                         <label key={name} className="quality-option">
@@ -228,7 +210,7 @@ function MainWorld() {
     const [cameraMode, setCameraMode] = useState(getCameraPreference);
     const [sound, setSound] = useState(getSoundSettings);
     const [making, setMaking] = useState(false);
-    const [festival] = useState(() => getActiveFestival(new Date(), getCountry(), getFestivalPreference()));
+    const [festival] = useState(() => getActiveFestival(new Date(), getCountry()));
     const [style, setStyle] = useState(getSavedStyle);
     const [makerError, setMakerError] = useState('');
     const [toast, setToast] = useState('');
