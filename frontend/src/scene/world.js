@@ -694,6 +694,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
                     maker.pending = item;
                 }
                 rememberOwn(item);
+                lanterns.setNamed(item, { name: hero.ownName, partner: hero.ownPartner });
                 hero.group.visible = false;
                 camStart = { pos: camera.position.clone(), look: maker.look.clone(), fov: camera.fov };
                 followFrom.copy(maker.look);

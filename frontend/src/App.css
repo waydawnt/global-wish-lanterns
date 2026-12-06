@@ -664,3 +664,14 @@ body {
   /* short sheet on the "pick a design" step: the lantern stays in view */
   .maker-compact.step-2 { max-height: 46vh; max-height: 46dvh; }
 }
+
+.settings-select {
+    width: 100%;
+    margin: 2px 0 6px;
+    padding: 8px 10px;
+    font-size: 16px; /* no zoom-on-focus on phones */
+    color: #f6e6c8;
+    background: rgba(20, 16, 12, 0.85);
+    border: 1px solid rgba(255, 200, 120, 0.3);
+    border-radius: 8px;
+}

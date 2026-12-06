@@ -224,12 +224,15 @@ varying vec3 vSeed;
 varying float vFar;
 varying float vDist;
 attribute float aPart;
+attribute float aNamed;        // 1 = this instance shows the shared name texture
 varying float vPart;
+varying float vNamed;
 ${MIN_SIZE_GLSL}
 #include <fog_pars_vertex>
 void main() {
     vLocal = position;
     vPart = aPart;
+    vNamed = aNamed;
     vTint = aTint;
     vFlame = aFlame;
     vSeed = aSeed;
@@ -259,6 +262,7 @@ uniform float uHasName;
 uniform float uTwin;
 varying vec3 vLocal;
 varying float vPart;
+varying float vNamed;
 varying vec3 vTint;
 varying vec3 vFlame;
 varying vec3 vSeed;
@@ -346,7 +350,7 @@ void main() {
     float ink = inkPattern(vSeed.z, puv);
 
     // Name brushed onto the front of the paper (own lantern only).
-    if (uHasName > 0.5) {
+    if (uHasName > 0.5 || vNamed > 0.5) {
         // twin: one name per lantern (left half / right half of the texture)
         vec2 nuv = uFlat > 0.5
             ? vec2(vLocal.x * 0.85 + 0.5, (vLocal.y - 0.62) * 1.7 + 0.5)

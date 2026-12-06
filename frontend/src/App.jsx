@@ -6,7 +6,8 @@ import { attachSocket, markSent, subscribe } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
 import { initAmbience, getSoundSettings, updateSoundSettings, setFestiveDefault, MUSIC_THEMES } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
-import { getActiveFestival } from './festivals';
+import { getActiveFestival, getFestivalPreference, saveFestivalPreference, FESTIVALS } from './festivals';
+import { getCountry } from './region';
 import LanternMaker from './components/LanternMaker';
 import './App.css';
 
@@ -62,16 +63,6 @@ async function fetchJson(path) {
     const res = await fetch(`${API_URL}${path}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
-}
-
-// Coarse place for "lanterns rose from ...": only the time-zone city.
-function timeZone() {
-    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; }
-}
-
-function listPlaces(places) {
-    if (places.length <= 1) return places[0] || '';
-    return `${places.slice(0, -1).join(', ')} and ${places[places.length - 1]}`;
 }
 
 // Lanterns released together: remembered for the anniversary.
@@ -140,6 +131,7 @@ function Toggle({ checked, onChange, children }) {
 }
 
 function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, sound, onSound }) {
+    const [festivalPref, setFestivalPref] = useState(getFestivalPreference);
     const [open, setOpen] = useState(false);
     return (
         <div className="quality-menu">
@@ -183,6 +175,23 @@ function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, 
                         aria-label="Volume"
                     />
 
+                    <div className="quality-title">Festival theme</div>
+                    <select
+                        className="settings-select"
+                        value={festivalPref}
+                        aria-label="Festival theme"
+                        onChange={(e) => {
+                            // the sky is built once, so apply by reloading
+                            saveFestivalPreference(e.target.value);
+                            setFestivalPref(e.target.value);
+                            window.location.reload();
+                        }}
+                    >
+                        <option value="auto">Auto (for your country)</option>
+                        <option value="off">Off</option>
+                        {FESTIVALS.map(f => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
+                    </select>
+
                     <div className="quality-title">Graphics</div>
                     {['auto', ...TIER_ORDER].map(name => (
                         <label key={name} className="quality-option">
@@ -219,7 +228,7 @@ function MainWorld() {
     const [cameraMode, setCameraMode] = useState(getCameraPreference);
     const [sound, setSound] = useState(getSoundSettings);
     const [making, setMaking] = useState(false);
-    const [festival] = useState(() => getActiveFestival());
+    const [festival] = useState(() => getActiveFestival(new Date(), getCountry(), getFestivalPreference()));
     const [style, setStyle] = useState(getSavedStyle);
     const [makerError, setMakerError] = useState('');
     const [toast, setToast] = useState('');
@@ -414,18 +423,17 @@ function MainWorld() {
         const p = together ? partner.trim() : '';
         const name = (a && p ? `${a} & ${p}` : a || p || 'Anonymous').slice(0, 40);
         markSent(text, nonce);
-        socket.emit('send_wish', { message: text, author: name, style, nonce, tz: timeZone() });
+        socket.emit('send_wish', { message: text, author: name, style, nonce });
         pendingTogether.current = together && a && p ? { names: `${a} & ${p}`, date: new Date().toISOString() } : null;
         // "your wish is not alone": once the lantern is up, say who else is out tonight
         setTimeout(async () => {
             try {
                 const st = await fetchJson('/api/stats/recent');
                 const others = Math.max(0, st.lastHour - 1);
-                const places = st.places.slice(0, 3);
                 if (others > 0) {
-                    showToast(`You are not alone 🏮 ${others} other lantern${others === 1 ? '' : 's'} rose in the last hour${places.length ? `, from ${listPlaces(places)}` : ''}.`, 8000);
+                    showToast(`You are not alone 🏮 ${others} other lantern${others === 1 ? '' : 's'} rose in the last hour.`, 8000);
                 } else if (st.lastDay > 1) {
-                    showToast(`You are not alone 🏮 ${st.lastDay - 1} other lanterns rose today${places.length ? `, from ${listPlaces(places)}` : ''}.`, 8000);
+                    showToast(`You are not alone 🏮 ${st.lastDay - 1} other lanterns rose today.`, 8000);
                 }
             } catch { /* offline: skip */ }
         }, 9000);

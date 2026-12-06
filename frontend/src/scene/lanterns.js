@@ -38,7 +38,9 @@ class ShapeBatch {
         this.tint = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
         this.flame = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
         this.seed = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-        for (const a of [this.tint, this.flame, this.seed]) a.setUsage(THREE.DynamicDrawUsage);
+        this.named = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+        for (const a of [this.tint, this.flame, this.seed, this.named]) a.setUsage(THREE.DynamicDrawUsage);
+        shellGeo.setAttribute('aNamed', this.named);
         shellGeo.setAttribute('aTint', this.tint);
         shellGeo.setAttribute('aFlame', this.flame);
         shellGeo.setAttribute('aSeed', this.seed);
@@ -76,6 +78,7 @@ class ShapeBatch {
         this.tint.setXYZ(slot, ...attrs.tint);
         this.flame.setXYZ(slot, ...attrs.flame);
         this.seed.setXYZ(slot, Math.random(), brightness, attrs.pattern);
+        this.named.setX(slot, 0);
         this.markDirty();
     }
 
@@ -87,6 +90,7 @@ class ShapeBatch {
             for (const a of [this.tint, this.flame, this.seed]) {
                 a.setXYZ(slot, a.getX(last), a.getY(last), a.getZ(last));
             }
+            this.named.setX(slot, this.named.getX(last));
             this.items[slot] = moved;
             moved.slot = slot;
         }
@@ -97,7 +101,7 @@ class ShapeBatch {
     }
 
     markDirty() {
-        this.tint.needsUpdate = this.flame.needsUpdate = this.seed.needsUpdate = true;
+        this.tint.needsUpdate = this.flame.needsUpdate = this.seed.needsUpdate = this.named.needsUpdate = true;
         this.shell.count = this.flames.count = this.count;
         if (this.halos) this.halos.count = this.count;
     }
@@ -133,6 +137,10 @@ export class LanternSystem {
         this.time = 0;
         this.radialSegments = radialSegments;
 
+        const sky = nameTexture();
+        this.nameCanvas = sky.canvas;
+        this.nameTex = sky.tex;
+        this.namedItem = null;
         this.shared = createSharedUniforms();
         if (minPx) this.shared.uMinPx.value = minPx;
         this.uniforms = this.shared;
@@ -141,6 +149,7 @@ export class LanternSystem {
         for (const { id } of SHAPES) {
             const b = new ShapeBatch(id, capacity, radialSegments, this.shared, { halo });
             this.batches[id] = b;
+            b.shell.material.uniforms.uNameMap.value = this.nameTex;
             this.group.add(b.shell, b.flames);
             if (b.halos) this.group.add(b.halos);
         }
@@ -192,7 +201,22 @@ export class LanternSystem {
         return item;
     }
 
+    /** Keep your name on your latest lantern in the sky (one shared name texture). */
+    setNamed(item, { name = '', partner = '' } = {}) {
+        const prev = this.namedItem;
+        if (prev?.batch) { prev.batch.named.setX(prev.slot, 0); prev.batch.named.needsUpdate = true; }
+        this.namedItem = null;
+        const n = name.trim().slice(0, 24), p = partner.trim().slice(0, 24);
+        if (!item?.batch || (!n && !p)) return;
+        drawName(this.nameCanvas, n, p, item.style.shape === 'twin');
+        this.nameTex.needsUpdate = true;
+        item.batch.named.setX(item.slot, 1);
+        item.batch.named.needsUpdate = true;
+        this.namedItem = item;
+    }
+
     clear() {
+        this.namedItem = null;
         this.count = 0;
         this.next = 0;
         this.items.fill(undefined);
@@ -374,6 +398,30 @@ function nameTexture() {
     return { canvas, tex };
 }
 
+/** Brush the name(s) onto a name texture canvas (twin: one per half). */
+function drawName(canvas, name, partner, twin) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 512, 256);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(0,0,0,0.9)';
+    const write = (text, x, maxW) => {
+        let size = 120;
+        const font = (px) => `${px}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
+        ctx.font = font(size);
+        while (ctx.measureText(text).width > maxW && size > 30) { size -= 6; ctx.font = font(size); }
+        ctx.fillText(text, x, 128);
+    };
+    if (twin && partner) {
+        if (name) write(name, 128, 220);
+        write(partner, 384, 220);
+    } else if (name && partner) {
+        write(`${name} ♥ ${partner}`, 256, 470);
+    } else if (name || partner) {
+        write(name || partner, 256, 470);
+    }
+}
+
 export class HeroLantern {
     constructor(shared, radialSegments) {
         this.shared = shared;
@@ -447,27 +495,9 @@ export class HeroLantern {
         if (key === this.nameKey) return;
         this.nameKey = key;
         this.name = name || partner;
-        const ctx = this.nameCanvas.getContext('2d');
-        ctx.clearRect(0, 0, 512, 256);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = 'rgba(0,0,0,0.9)';
-        const write = (text, x, maxW) => {
-            let size = 120;
-            const font = (px) => `${px}px 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', cursive`;
-            ctx.font = font(size);
-            while (ctx.measureText(text).width > maxW && size > 30) { size -= 6; ctx.font = font(size); }
-            ctx.fillText(text, x, 128);
-        };
-        if (twin && partner) {
-            // one name on each lantern of the pair
-            if (name) write(name, 128, 220);
-            write(partner, 384, 220);
-        } else if (name && partner) {
-            write(`${name} ♥ ${partner}`, 256, 470);
-        } else if (this.name) {
-            write(this.name, 256, 470);
-        }
+        this.ownName = name;
+        this.ownPartner = partner;
+        drawName(this.nameCanvas, name, partner, twin);
         this.nameTex.needsUpdate = true;
         this.applyUniforms();
     }

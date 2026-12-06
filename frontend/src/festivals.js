@@ -1,5 +1,8 @@
 // Festival calendar. The active festival is chosen from the visitor's local
-// date (so New Year arrives at each visitor's own midnight). Festivals only
+// date (so New Year arrives at each visitor's own midnight) and, for regional
+// festivals, from the country the device is probably in (see region.js; this
+// never leaves the device). Visitors can switch to Off or a festival of their
+// choice in settings. Festivals only
 // change the lanterns (suggested styles) and the sky (snow, fireworks), never
 // the scenery. Preview any festival with ?festival=<id>.
 //
@@ -9,6 +12,7 @@
 export const FESTIVALS = [
     {
         id: 'hanukkah',
+        regions: ['IL', 'US', 'CA', 'GB', 'FR', 'AR', 'AU', 'RU', 'DE', 'BR', 'MX', 'ZA'],
         name: 'Hanukkah',
         greeting: 'Happy Hanukkah',
         icon: '🕎',
@@ -48,6 +52,7 @@ export const FESTIVALS = [
     },
     {
         id: 'lunar-new-year',
+        regions: ['CN', 'TW', 'HK', 'MO', 'SG', 'MY', 'VN', 'KR', 'ID', 'TH'],
         name: 'Lunar New Year',
         greeting: 'Happy Lunar New Year',
         icon: '🧧',
@@ -61,6 +66,7 @@ export const FESTIVALS = [
     },
     {
         id: 'lantern-festival',
+        regions: ['CN', 'TW', 'HK', 'MO', 'SG', 'MY'],
         name: 'Lantern Festival',
         greeting: 'Happy Lantern Festival',
         icon: '🏮',
@@ -87,6 +93,7 @@ export const FESTIVALS = [
     },
     {
         id: 'holi',
+        regions: ['IN', 'NP', 'MU', 'FJ', 'TT', 'GY'],
         name: 'Holi',
         greeting: 'Happy Holi',
         icon: '🎨',
@@ -97,6 +104,48 @@ export const FESTIVALS = [
             { label: 'Colour burst', style: { shape: 'heart', paper: 'lilac', pattern: 'rangoli', flame: 'rose' } },
         ],
         sky: {},
+    },
+    {
+        id: 'diwali',
+        name: 'Diwali',
+        greeting: 'Happy Diwali',
+        icon: '🪔',
+        regions: ['IN', 'NP', 'SG', 'MY', 'MU', 'FJ', 'TT', 'GY'],
+        dates: [['2027-10-27', '2027-11-01'], ['2028-10-15', '2028-10-20']],
+        presets: [
+            { label: 'Diya glow', style: { shape: 'classic', paper: 'amber', pattern: 'rangoli', flame: 'golden' } },
+            { label: 'Golden lotus', style: { shape: 'lotus', paper: 'gold', pattern: 'mandala', flame: 'warm' } },
+            { label: 'Festival of lights', style: { shape: 'star', paper: 'crimson', pattern: 'rangoli', flame: 'golden' } },
+        ],
+        sky: { fireworks: 1 },
+    },
+    {
+        id: 'republic-day',
+        name: 'Republic Day',
+        greeting: 'Happy Republic Day',
+        icon: '🇮🇳',
+        regions: ['IN'],
+        yearly: ['01-25', '01-26'],
+        presets: [
+            { label: 'Saffron', style: { shape: 'classic', paper: 'amber', pattern: 'mandala', flame: 'golden' } },
+            { label: 'White & gold', style: { shape: 'orb', paper: 'ivory', pattern: 'stars', flame: 'golden' } },
+            { label: 'Green', style: { shape: 'lotus', paper: 'jade', pattern: 'mandala', flame: 'emerald' } },
+        ],
+        sky: { fireworks: 0.5 },
+    },
+    {
+        id: 'independence-day',
+        name: 'Independence Day',
+        greeting: 'Happy Independence Day',
+        icon: '🇮🇳',
+        regions: ['IN'],
+        yearly: ['08-14', '08-15'],
+        presets: [
+            { label: 'Saffron', style: { shape: 'classic', paper: 'amber', pattern: 'mandala', flame: 'golden' } },
+            { label: 'White & gold', style: { shape: 'orb', paper: 'ivory', pattern: 'stars', flame: 'golden' } },
+            { label: 'Green', style: { shape: 'lotus', paper: 'jade', pattern: 'mandala', flame: 'emerald' } },
+        ],
+        sky: { fireworks: 0.5 },
     },
 ];
 
@@ -126,13 +175,35 @@ export function getFestivalOverride() {
     }
 }
 
-/** The festival active on `date` (local time), or null. */
-export function getActiveFestival(date = new Date()) {
+// The visitor's own choice, kept on this device: 'auto' | 'off' | a festival id.
+const PREF_KEY = 'gwl-festival';
+export function getFestivalPreference() {
+    try {
+        const v = localStorage.getItem(PREF_KEY);
+        return v === 'off' || FESTIVALS.some(f => f.id === v) ? v : 'auto';
+    } catch {
+        return 'auto';
+    }
+}
+export function saveFestivalPreference(v) {
+    try { localStorage.setItem(PREF_KEY, v); } catch { /* private mode */ }
+}
+
+const inRegion = (f, country) => !f.regions || (!!country && f.regions.includes(country));
+
+/**
+ * The festival to show on `date` (local time), or null. `country` is the
+ * device's guessed country; regional festivals need a match, global ones
+ * (no `regions`) show for everyone.
+ */
+export function getActiveFestival(date = new Date(), country = null, preference = 'auto') {
     const override = getFestivalOverride();
     if (override === 'none') return null;
     if (override) return FESTIVALS.find(f => f.id === override);
+    if (preference === 'off') return null;
+    if (preference !== 'auto') return FESTIVALS.find(f => f.id === preference) || null;
     // New Year's Eve wins over an overlapping Hanukkah or Christmas.
-    const active = FESTIVALS.filter(f => isActive(f, date));
+    const active = FESTIVALS.filter(f => inRegion(f, country) && isActive(f, date));
     return active.find(f => f.id === 'new-year') || active[0] || null;
 }
 

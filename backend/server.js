@@ -58,7 +58,8 @@ io.on('connection', async (socket) => {
         // Random sample of 200–500 wishes to populate the sky
         const randomAmount = Math.floor(Math.random() * (500 - 200 + 1)) + 200;
         const randomWishes = await Wish.aggregate([
-            { $sample: { size: randomAmount } }
+            { $sample: { size: randomAmount } },
+            { $project: { place: 0 } }, // never expose any legacy location field
         ]);
 
         socket.emit('initial_wishes', randomWishes);
@@ -75,7 +76,7 @@ io.on('connection', async (socket) => {
                 return;
             }
             let { message, author } = result;
-            const { style, nonce, place } = result;
+            const { style, nonce } = result;
 
             // --- SPAM SHIELD 2: Rate Limiting ---
             const now = Date.now();
@@ -96,7 +97,7 @@ io.on('connection', async (socket) => {
                 author = "Anonymous";
             }
 
-            const newWish = new Wish({ message, author, style, place, x: 0, y: 0, z: 0 });
+            const newWish = new Wish({ message, author, style, x: 0, y: 0, z: 0 });
             const savedWish = await newWish.save();
 
             // Broadcast it to EVERYONE currently on the website (the nonce
@@ -184,25 +185,19 @@ app.get('/api/featured', async (req, res) => {
     }
 });
 
-// Public: how many lanterns rose recently, and from which places
-// ("your wish is not alone"). Cached for a minute.
+// Public: how many lanterns rose recently ("your wish is not alone").
+// Counts only, no locations. Cached for a minute.
 let statsCache = null;
 app.get('/api/stats/recent', async (req, res) => {
     try {
         if (!statsCache || Date.now() - statsCache.at > 60 * 1000) {
             const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
             const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-            const [lastHour, lastDay, places] = await Promise.all([
+            const [lastHour, lastDay] = await Promise.all([
                 Wish.countDocuments({ createdAt: { $gte: hourAgo } }),
                 Wish.countDocuments({ createdAt: { $gte: dayAgo } }),
-                Wish.aggregate([
-                    { $match: { createdAt: { $gte: dayAgo }, place: { $type: 'string' } } },
-                    { $group: { _id: '$place', n: { $sum: 1 }, last: { $max: '$createdAt' } } },
-                    { $sort: { last: -1 } },
-                    { $limit: 6 },
-                ]),
             ]);
-            statsCache = { at: Date.now(), data: { lastHour, lastDay, places: places.map(p => p._id) } };
+            statsCache = { at: Date.now(), data: { lastHour, lastDay } };
         }
         res.json(statsCache.data);
     } catch (error) {

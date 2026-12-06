@@ -27,17 +27,7 @@ function validateWish(data) {
     // Random id from the sender, echoed back so it can recognise its own lantern.
     const nonce = typeof data.nonce === 'string' && /^[a-z0-9]{6,24}$/i.test(data.nonce) ? data.nonce : undefined;
 
-    return { ok: true, message, author, style: sanitizeStyle(data.style), nonce, place: placeFromTimeZone(data.tz) };
-}
-
-// "Asia/Kolkata" -> "Kolkata", "America/Argentina/Buenos_Aires" -> "Buenos Aires".
-// Only well-formed IANA zone names are accepted; anything else -> undefined.
-function placeFromTimeZone(tz) {
-    if (typeof tz !== 'string' || tz.length > 50) return undefined;
-    if (!/^[A-Za-z]+(\/[A-Za-z0-9_+-]+){1,2}$/.test(tz)) return undefined;
-    if (/^(Etc|UTC|GMT)/.test(tz)) return undefined;
-    const city = tz.split('/').pop().replace(/_/g, ' ');
-    return city.slice(0, 40);
+    return { ok: true, message, author, style: sanitizeStyle(data.style), nonce };
 }
 
 // Render (and most proxies) append to X-Forwarded-For, so the first entry is the
@@ -58,4 +48,4 @@ function passwordMatches(provided, expected) {
     return crypto.timingSafeEqual(a, b);
 }
 
-module.exports = { validateWish, getClientIp, passwordMatches, placeFromTimeZone, MESSAGE_MIN, MESSAGE_MAX, AUTHOR_MAX };
+module.exports = { validateWish, getClientIp, passwordMatches, MESSAGE_MIN, MESSAGE_MAX, AUTHOR_MAX };

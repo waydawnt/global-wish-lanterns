@@ -160,7 +160,6 @@ export default function AdminDashboard() {
                 <th style={styles.thMessage}>Message</th>
                 <th style={styles.thAuthor}>Author</th>
                 <th style={styles.thStyle}>Lantern</th>
-                <th style={styles.thPlace}>Place</th>
                 <th style={styles.thDate}>Date</th>
                 <th style={styles.thFeature}><span title="Wish of the night">✨</span></th>
               </tr>
@@ -179,7 +178,6 @@ export default function AdminDashboard() {
                   <td style={styles.tdMessage}>{wish.message}</td>
                   <td style={styles.tdAuthor}>{wish.author}</td>
                   <td style={styles.tdDate}><StyleCell style={wish.style} /></td>
-                  <td style={styles.tdDate}>{wish.place || '—'}</td>
                   <td style={styles.tdDate}>
                     {new Date(wish.createdAt).toLocaleDateString()}
                   </td>
@@ -293,7 +291,6 @@ const styles = {
   thAuthor: { padding: '12px 16px', color: '#374151', fontWeight: '600', width: '150px' },
   thDate: { padding: '12px 16px', color: '#374151', fontWeight: '600', width: '120px' },
   thStyle: { padding: '12px 16px', color: '#374151', fontWeight: '600', width: '120px' },
-  thPlace: { padding: '12px 16px', color: '#374151', fontWeight: '600', width: '110px' },
   thFeature: { padding: '12px 16px', width: '40px' },
   featuredRow: { borderBottom: '1px solid #e5e7eb', backgroundColor: '#fffbeb' },
   featuredNote: { margin: '0 0 16px', padding: '10px 14px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, color: '#92400e' },

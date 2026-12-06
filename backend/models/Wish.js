@@ -21,9 +21,6 @@ const wishSchema = new mongoose.Schema({
         pattern: { type: String, default: 'none' },
         flame: { type: String, default: 'warm' },
     },
-    // Coarse place from the sender's time zone city (e.g. "Kolkata"), never
-    // an IP or exact location. Used for "lanterns rose from ..." messages.
-    place: { type: String, maxLength: 40 },
     // Set by the admin to make this the "wish of the night".
     featuredAt: { type: Date, index: { sparse: true } },
     x: { type: Number, required: true },
