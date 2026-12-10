@@ -23,6 +23,7 @@ function saveSettings(s) {
 let ctx = null;
 let master = null;
 let musicBus = null;
+let natureBus = null; // wind, water, crickets
 let reverb = null;
 let settings = getSoundSettings();
 let timers = [];
@@ -78,7 +79,7 @@ function startWind() {
     lfoGain.gain.value = 0.012;
     lfo.connect(lfoGain).connect(g.gain);
     lfo.start();
-    src.connect(bp).connect(g).connect(master);
+    src.connect(bp).connect(g).connect(natureBus);
 }
 
 function startWater() {
@@ -88,7 +89,7 @@ function startWater() {
     lp.frequency.value = 650;
     const g = ctx.createGain();
     g.gain.value = 0.0;
-    src.connect(lp).connect(g).connect(master);
+    src.connect(lp).connect(g).connect(natureBus);
     // gentle laps against the pier posts
     const lap = () => {
         const t = ctx.currentTime;
@@ -111,7 +112,7 @@ function startCrickets() {
     voices.forEach((v) => {
         const panner = ctx.createStereoPanner();
         panner.pan.value = v.pan;
-        panner.connect(master);
+        panner.connect(natureBus);
         const chirp = () => {
             const t0 = ctx.currentTime + 0.02;
             const pulses = 3 + Math.floor(Math.random() * 2);
@@ -148,7 +149,10 @@ let festiveDefault = null;
 /** Set once by the app: during a festival, 'auto' picks that festival's theme. */
 export function setFestiveDefault(theme) {
     festiveDefault = theme || null;
-    if (ctx) restartMusic();
+    if (ctx) {
+        restartMusic();
+        applySettings();
+    }
 }
 
 function resolvedTheme() {
@@ -218,57 +222,108 @@ export function playSleighBells() {
     for (let i = 0; i < 18; i++) jingle(master, t + i * 0.28, 0.006 * Math.sin((Math.PI * (i + 1)) / 19));
 }
 
-// Two traditional (public domain) carols as [MIDI note, beats].
+// Traditional (public domain) carols as [MIDI note, beats]. `bar` is the
+// number of beats per chord, `pickup` the beats before the first chord.
 const E = 76, F = 77, G = 79, C = 72, D = 74;
-const CAROLS = [
-    { // Jingle Bells (chorus)
-        beat: 0.34,
-        notes: [
-            [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
-            [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [E, 1], [D, 1], [D, 1], [E, 1], [D, 2], [G, 2],
-            [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
-            [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [G, 1], [G, 1], [F, 1], [D, 1], [C, 4],
-        ],
-        bar: 4, // beats per chord
-        chords: ['C', 'C', 'C', 'C', 'F', 'C', 'D', 'G', 'C', 'C', 'C', 'C', 'F', 'C', 'G', 'C'],
-    },
-    { // We Wish You a Merry Christmas
-        beat: 0.4,
-        pickup: 1,
-        notes: [
-            [74, 1],
-            [79, 1], [79, 0.5], [81, 0.5], [79, 0.5], [78, 0.5], [76, 1], [76, 1], [76, 1],
-            [81, 1], [81, 0.5], [83, 0.5], [81, 0.5], [79, 0.5], [78, 1], [74, 1], [74, 1],
-            [83, 1], [83, 0.5], [84, 0.5], [83, 0.5], [81, 0.5], [79, 1], [76, 1], [74, 0.5], [74, 0.5],
-            [76, 1], [81, 1], [78, 1], [79, 3],
-        ],
-        bar: 3,
-        chords: ['G', 'C', 'A', 'D', 'B', 'E', 'C', 'G'],
-    },
+const JINGLE_BELLS = {
+    beat: 0.34,
+    bells: true,
+    notes: [
+        [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
+        [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [E, 1], [D, 1], [D, 1], [E, 1], [D, 2], [G, 2],
+        [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
+        [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [G, 1], [G, 1], [F, 1], [D, 1], [C, 4],
+    ],
+    bar: 4,
+    chords: ['C', 'C', 'C', 'C', 'F', 'C', 'D', 'G', 'C', 'C', 'C', 'C', 'F', 'C', 'G', 'C'],
+};
+const WE_WISH_YOU = {
+    beat: 0.4,
+    bells: true,
+    pickup: 1,
+    notes: [
+        [74, 1],
+        [79, 1], [79, 0.5], [81, 0.5], [79, 0.5], [78, 0.5], [76, 1], [76, 1], [76, 1],
+        [81, 1], [81, 0.5], [83, 0.5], [81, 0.5], [79, 0.5], [78, 1], [74, 1], [74, 1],
+        [83, 1], [83, 0.5], [84, 0.5], [83, 0.5], [81, 0.5], [79, 1], [76, 1], [74, 0.5], [74, 0.5],
+        [76, 1], [81, 1], [78, 1], [79, 3],
+    ],
+    bar: 3,
+    chords: ['G', 'C', 'A', 'D', 'B', 'E', 'C', 'G'],
+};
+const DECK_VERSE = [
+    [74, 1.5], [72, 0.5], [71, 1], [69, 1], [67, 1], [69, 1], [71, 1], [67, 1],
+    [69, 0.5], [71, 0.5], [72, 0.5], [69, 0.5], [71, 1.5], [69, 0.5], [67, 1], [66, 1], [67, 2],
 ];
+const DECK_THE_HALLS = {
+    beat: 0.36,
+    bells: true,
+    notes: [
+        ...DECK_VERSE, ...DECK_VERSE,
+        [69, 1.5], [71, 0.5], [72, 1], [69, 1], [71, 1.5], [72, 0.5], [74, 1], [69, 1],
+        [71, 0.5], [73, 0.5], [74, 1], [76, 0.5], [78, 0.5], [79, 1], [78, 1], [76, 1], [74, 2],
+        ...DECK_VERSE,
+    ],
+    bar: 4,
+    chords: ['G', 'G', 'D', 'G', 'G', 'G', 'D', 'G', 'D', 'G', 'E', 'D', 'G', 'G', 'D', 'G'],
+};
+const SILENT_PHRASE = [[81, 2], [81, 1], [84, 1.5], [83, 0.5], [81, 1], [79, 1.5], [81, 0.5], [79, 1], [76, 3]];
+const SILENT_NIGHT = {
+    beat: 0.5,
+    notes: [
+        [79, 1.5], [81, 0.5], [79, 1], [76, 3], [79, 1.5], [81, 0.5], [79, 1], [76, 3],
+        [86, 2], [86, 1], [83, 3], [84, 2], [84, 1], [79, 3],
+        ...SILENT_PHRASE, ...SILENT_PHRASE,
+        [86, 2], [86, 1], [89, 1.5], [86, 0.5], [83, 1], [84, 3], [88, 3],
+        [84, 1.5], [79, 0.5], [76, 1], [79, 1.5], [77, 0.5], [74, 1], [72, 3],
+    ],
+    bar: 3,
+    chords: ['C', 'C', 'C', 'C', 'G', 'G', 'C', 'C', 'F', 'F', 'C', 'C', 'F', 'F', 'C', 'C', 'G', 'G', 'C', 'C', 'C', 'G', 'C'],
+};
+const JOY_TO_THE_WORLD = {
+    beat: 0.55,
+    bells: true,
+    notes: [
+        [84, 1], [83, 0.75], [81, 0.25], [79, 1.5], [77, 0.5], [76, 1], [74, 1], [72, 1.5], [79, 0.5],
+        [81, 1.5], [81, 0.5], [83, 1.5], [83, 0.5], [84, 1.5],
+        [84, 0.5], [84, 0.5], [83, 0.5], [81, 0.5], [79, 0.5], [79, 0.75], [77, 0.25], [76, 0.5],
+        [84, 0.5], [84, 0.5], [83, 0.5], [81, 0.5], [79, 0.5], [79, 0.75], [77, 0.25], [76, 0.5],
+        [76, 0.5], [76, 0.5], [76, 0.5], [76, 0.5], [76, 0.25], [77, 0.25], [79, 1.5], [77, 0.25], [76, 0.25],
+        [74, 0.5], [74, 0.5], [74, 0.5], [74, 0.25], [76, 0.25], [77, 1.5], [76, 0.25], [74, 0.25],
+        [72, 0.5], [84, 1], [81, 0.5], [79, 0.75], [77, 0.25], [76, 0.5], [77, 0.5], [76, 1], [74, 1], [72, 4],
+    ],
+    bar: 4,
+    chords: ['C', 'G', 'F', 'C', 'C', 'C', 'G', 'C', 'G', 'C'],
+};
+const CAROLS = [JINGLE_BELLS, WE_WISH_YOU, DECK_THE_HALLS, SILENT_NIGHT, JOY_TO_THE_WORLD, WE_WISH_YOU];
 const CHORDS = {
     C: [130.81, 196.0, 329.63], F: [87.31, 174.61, 261.63], G: [98.0, 196.0, 293.66],
     D: [73.42, 185.0, 293.66], A: [110.0, 220.0, 277.18], B: [123.47, 185.0, 293.66], E: [82.41, 196.0, 329.63],
 };
 
 const THEMES = {
-    // Music-box carols with sleigh bells. play() returns the seconds until
-    // the next one, so each carol finishes before the other starts.
+    // A continuous medley of music-box carols. Each one is booked to start
+    // exactly as the previous one ends; play() returns the seconds until the
+    // next needs booking.
     christmas: {
         chords: CAROLS,
         play(bus, carol, t) {
-            const { beat, notes, bar, chords, pickup = 0 } = carol;
-            let at = t + 0.3;
+            const { beat, notes, bar, chords, pickup = 0, bells } = carol;
+            const start = Math.max(t + 0.3, bus.nextCarol || 0);
+            let at = start;
             for (const [midi, beats] of notes) {
                 pluck(bus, 440 * Math.pow(2, (midi - 69) / 12), at, { level: 0.016, decay: 1.9, overtone: 0.45 });
                 at += beats * beat;
             }
-            const first = t + 0.3 + pickup * beat;
+            const first = start + pickup * beat;
             chords.forEach((name, i) => {
                 pad(bus, CHORDS[name], first + i * bar * beat, bar * beat, { level: 0.022, cutoff: 1100, attack: 0.25, release: 0.5 });
             });
-            for (let b = 0; first + b * beat < at; b++) jingle(bus, first + b * beat, b % 2 ? 0.0012 : 0.0022);
-            return at - t + 5; // a quiet breath before the next carol
+            if (bells) {
+                for (let b = 0; first + b * beat < at; b++) jingle(bus, first + b * beat, b % 2 ? 0.001 : 0.0018);
+            }
+            bus.nextCarol = at + beat * 2; // two beats' breath, then straight on
+            return bus.nextCarol - t - 2;
         },
     },
     // Slow drifting chords with an occasional high bell (the original pad).
@@ -336,6 +391,10 @@ function startMusic() {
     let index = 0;
     const play = () => {
         if (themeBus !== bus) return; // a newer theme took over
+        if (ctx.state === 'suspended' && index > 0) {
+            timers.push(setTimeout(play, 1000));
+            return;
+        }
         const chord = theme.chords[index % theme.chords.length];
         index++;
         const wait = theme.play(bus, chord, ctx.currentTime + 0.05, theme.dur) ?? theme.dur - 2;
@@ -360,6 +419,10 @@ function applySettings() {
     const t = ctx.currentTime;
     master.gain.setTargetAtTime(settings.enabled ? settings.volume : 0, t, 0.3);
     musicBus.gain.setTargetAtTime(settings.music ? 1 : 0, t, 0.8);
+    // The carols play on their own: wind, water and crickets would muddy them
+    // (and there are no crickets on a frozen lake).
+    const carols = settings.music && resolvedTheme() === 'christmas';
+    natureBus.gain.setTargetAtTime(carols ? 0 : 1, t, 0.5);
 }
 
 function start() {
@@ -385,6 +448,9 @@ function start() {
     const dry = ctx.createGain();
     dry.gain.value = 0.4;
     musicBus.connect(dry).connect(master);
+
+    natureBus = ctx.createGain();
+    natureBus.connect(master);
 
     startWind();
     startWater();
