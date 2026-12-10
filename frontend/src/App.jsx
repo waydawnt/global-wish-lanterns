@@ -188,7 +188,7 @@ function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, 
                     ))}
                     {stats && (
                         <div className="quality-stats">
-                            {stats.fps} fps · {stats.dpr.toFixed(2)}× res · {stats.lanterns} lanterns
+                            {stats.fps} fps · {stats.dpr.toFixed(2)}× res
                         </div>
                     )}
                 </div>

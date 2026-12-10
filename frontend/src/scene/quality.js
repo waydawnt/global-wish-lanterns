@@ -9,7 +9,8 @@ export const TIERS = {
     phone: {
         label: 'Mobile',
         maxPixelRatio: 2,
-        startPixelRatio: 1.5,   // climbs towards 2 while the phone keeps up
+        startPixelRatio: 2,     // start sharp; only lowered if the phone can't keep up
+        neverRaise: true,       // climbing back up is visible and distracting
         minPixelRatio: 1,
         msaa: 0,
         reflectionScale: 0.3,

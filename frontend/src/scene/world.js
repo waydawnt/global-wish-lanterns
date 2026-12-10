@@ -747,6 +747,9 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     // cooler than a ragged 40-50) and keep resolution as high as 30 allows.
     let frameCap = 0, slowWindows = 0, lastRender = 0, raiseBlockedUntil = 0;
 
+    // Resizing the canvas wipes it, so a new resolution is only applied right
+    // before a frame is drawn; otherwise the screen blinks.
+    let pendingDpr = 0;
     function applyPixelRatio(next) {
         dpr = next;
         renderer.setPixelRatio(dpr);
@@ -823,6 +826,10 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         vegetation.update(elapsed);
         if (film) film.uniforms.uTime.value = elapsed;
 
+        if (pendingDpr) {
+            applyPixelRatio(pendingDpr);
+            pendingDpr = 0;
+        }
         composer.render(dt);
 
         // Adaptive resolution: hold the target frame rate.
@@ -832,20 +839,21 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             const fps = frames / statTime;
             frames = 0;
             statTime = 0;
-            if (tier.adaptiveCap && !frameCap) {
+            const warmingUp = elapsed < 6; // loading stutter says nothing about the device
+            if (tier.adaptiveCap && !frameCap && !warmingUp) {
                 slowWindows = fps < 50 ? slowWindows + 1 : 0;
                 if (slowWindows >= 2) frameCap = 30;
             }
             const target = frameCap || tier.targetFps;
-            if (fps < target * 0.9 && dpr > tier.minPixelRatio) {
+            if (!warmingUp && fps < target * 0.9 && dpr > tier.minPixelRatio) {
                 const step = fps < target * 0.6 ? 0.25 : 0.1; // far behind: step faster
-                applyPixelRatio(Math.max(tier.minPixelRatio, +(dpr - step).toFixed(2)));
+                pendingDpr = Math.max(tier.minPixelRatio, +(dpr - step).toFixed(2));
                 goodWindows = 0;
                 raiseBlockedUntil = elapsed + 30; // don't bounce straight back up
             } else if (frameCap ? fps >= frameCap - 0.5 : fps >= Math.min(tier.targetFps + 4, 58)) {
                 const cap = Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio);
-                if (++goodWindows >= (frameCap ? 5 : 3) && dpr < cap && elapsed > raiseBlockedUntil) {
-                    applyPixelRatio(Math.min(cap, +(dpr + 0.1).toFixed(2)));
+                if (++goodWindows >= (frameCap ? 5 : 3) && dpr < cap && elapsed > raiseBlockedUntil && !tier.neverRaise) {
+                    pendingDpr = Math.min(cap, +(dpr + 0.1).toFixed(2));
                     goodWindows = 0;
                 }
             } else {
@@ -869,6 +877,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         composer.setSize(width(), height());
         water.setSize(width() * dpr, height() * dpr);
         updateViewportUniforms();
+        lastRender = 0; // don't let the 30 fps cap leave the wiped canvas showing
     };
     window.addEventListener('resize', onResize);
 
