@@ -209,6 +209,9 @@ function MainWorld() {
     const [message, setMessage] = useState("");
     const [author, setAuthor] = useState("");
     const [selectedWish, setSelectedWish] = useState(null);
+    // On phones the tap that opens a wish also sends a click to whatever is
+    // now under the finger. Only a press that *starts* on the backdrop closes it.
+    const backdropPressed = useRef(false);
     const [preference, setPreference] = useState(getQualityPreference);
     const [tier, setTier] = useState(() => resolveTier());
     const [stats, setStats] = useState(null);
@@ -558,7 +561,15 @@ function MainWorld() {
             {toast && <div className="toast" role="status">{toast}</div>}
 
             {selectedWish && (
-                <div className="popup-overlay" onClick={() => setSelectedWish(null)}>
+                <div
+                    className="popup-overlay"
+                    onPointerDown={(e) => { backdropPressed.current = e.target === e.currentTarget; }}
+                    onClick={() => {
+                        if (!backdropPressed.current) return;
+                        backdropPressed.current = false;
+                        setSelectedWish(null);
+                    }}
+                >
                     <div className="popup-box" onClick={(e) => e.stopPropagation()}>
                         {selectedWish.night && <p className="popup-kicker">✨ Wish of the night</p>}
                         <p className="popup-message">“{selectedWish.message}”</p>

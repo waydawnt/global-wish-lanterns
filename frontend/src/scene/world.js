@@ -315,9 +315,11 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
             && out.z < shoreZ(out.x) - 0.5;
     }
 
+    let pinched = false;
     const onPointerDown = (e) => {
         if (intro) { intro = null; } // the viewer takes over
         downX = lastX = e.clientX; downY = lastY = e.clientY;
+        pinched = touches.size > 0; // a second finger: this is a gesture, not a tap
         dragging = maker.active && !maker.releasing;
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
         follow.active = !!follow.item;
@@ -351,11 +353,13 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         if (touches.size === 0) follow.active = false;
         dragging = false;
         if (maker.active) return;
-        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // it was a drag
+        // A thumb rolls a little as it taps, so touch gets more leeway than a mouse.
+        const finger = e.pointerType === 'touch';
+        if (pinched || Math.hypot(e.clientX - downX, e.clientY - downY) > (finger ? 18 : 6)) return; // it was a drag
         const rect = renderer.domElement.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
-        const item = lanterns.pick(x, y, camera, rect.width, rect.height, e.pointerType === 'touch' ? 28 : 16); // fingers are wider than cursors
+        const item = lanterns.pick(x, y, camera, rect.width, rect.height, finger ? 36 : 16); // fingers are wider than cursors
         if (item) {
             onLanternClick?.(item.wish);
             return;
