@@ -7,7 +7,6 @@ import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_OR
 import { initAmbience, getSoundSettings, updateSoundSettings, setFestiveDefault, MUSIC_THEMES } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
 import { getActiveFestival } from './festivals';
-import { getCountry } from './region';
 import LanternMaker from './components/LanternMaker';
 import './App.css';
 
@@ -210,7 +209,7 @@ function MainWorld() {
     const [cameraMode, setCameraMode] = useState(getCameraPreference);
     const [sound, setSound] = useState(getSoundSettings);
     const [making, setMaking] = useState(false);
-    const [festival] = useState(() => getActiveFestival(new Date(), getCountry()));
+    const [festival] = useState(() => getActiveFestival());
     const [style, setStyle] = useState(getSavedStyle);
     const [makerError, setMakerError] = useState('');
     const [toast, setToast] = useState('');
