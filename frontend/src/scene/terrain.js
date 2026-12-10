@@ -53,7 +53,7 @@ export function terrainHeight(x, z) {
     return h;
 }
 
-export function createTerrain(tier) {
+export function createTerrain(tier, { winter = false } = {}) {
     const N = tier.name === 'low' || tier.name === 'phone' ? 110 : 190;
     const R = 470; // edge sits just behind the treeline ring (radius 420)
     const positions = [];
@@ -61,10 +61,11 @@ export function createTerrain(tier) {
     const indices = [];
     const warp = (u) => Math.sign(u) * Math.pow(Math.abs(u), 1.7) * R; // dense near the viewer
 
-    const mud = [0.030, 0.024, 0.018];
-    const grass = [0.020, 0.030, 0.016];
-    const grassLight = [0.034, 0.045, 0.024];
-    const rock = [0.040, 0.040, 0.042];
+    // Winter: snow over everything, frozen mud at the edge, rock poking out.
+    const mud = winter ? [0.22, 0.28, 0.38] : [0.030, 0.024, 0.018];
+    const grass = winter ? [0.40, 0.49, 0.64] : [0.020, 0.030, 0.016];
+    const grassLight = winter ? [0.70, 0.78, 0.92] : [0.034, 0.045, 0.024];
+    const rock = winter ? [0.10, 0.12, 0.17] : [0.040, 0.040, 0.042];
 
     for (let j = 0; j <= N; j++) {
         for (let i = 0; i <= N; i++) {
@@ -109,6 +110,8 @@ export function createTerrain(tier) {
     geometry.computeVertexNormals();
 
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+    // snow picks up the moonlit sky
+    if (winter) material.emissive.setRGB(0.010, 0.016, 0.030);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'terrain';
 

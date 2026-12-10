@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { NOISE_GLSL } from './shaders/noise.glsl.js';
 import { RippleSim } from './ripples.js';
+import { createIceTexture } from './iceTexture.js';
 
 // A still night lake: a planar mirror with physically based Fresnel, tiny
 // non-flowing surface tremor, and real ripples where something touches it.
@@ -26,6 +27,7 @@ const WaterShader = {
             uTime: { value: 0 },
             uMicro: { value: 1 },
             uIce: { value: 0 },
+            uIceMap: { value: null },
             uDeep: { value: new THREE.Color().setRGB(0.002, 0.004, 0.007, THREE.LinearSRGBColorSpace) },
         },
     ]),
@@ -55,6 +57,7 @@ const WaterShader = {
         uniform float uTime;
         uniform float uMicro;
         uniform float uIce;            // 1 = the lake is frozen (Christmas)
+        uniform sampler2D uIceMap;     // r = snow drifts, g = cracks, b = scratches
         uniform vec3 uDeep;
         varying vec4 vUv;
         varying vec3 vWorld;
@@ -74,16 +77,18 @@ const WaterShader = {
             return mix(texture2D(tRipplePrev, uv).r, texture2D(tRipple, uv).r, uRippleBlend);
         }
 
-        // Frozen lake: a frosted mirror. The reflection is softened more
-        // where the frost is thick, with drifts of snow and a few cracks.
+        // Frozen lake: a frosted mirror with drifts of snow, hairline cracks
+        // and scratches. The reflection is softer where the frost is thick.
         vec3 ice(vec3 V, float dist) {
             vec2 p = vWorld.xz;
-            float frost = vnoise(vec3(p * 0.11, 1.0)) * 0.65 + vnoise(vec3(p * 0.47, 7.0)) * 0.35;
-            float grain = vnoise(vec3(p * 5.0, 3.0));
+            // three scales, each turned differently, so no repeat is visible
+            vec4 big = texture2D(uIceMap, p / 71.0);
+            vec4 mid = texture2D(uIceMap, mat2(0.8, 0.6, -0.6, 0.8) * p / 23.0);
+            vec4 fine = texture2D(uIceMap, mat2(0.28, -0.96, 0.96, 0.28) * p / 6.5);
+            float frost = big.r * 0.62 + mid.r * 0.28 + fine.r * 0.10;
             float near = 1.0 - smoothstep(15.0, 90.0, dist);
-            vec2 jitter = vec2(vnoise(vec3(p * 2.3, 11.0)), vnoise(vec3(p * 2.3, 23.0))) - 0.5;
-            vec2 off = jitter * 0.012 * near;
-            float r = (0.004 + 0.014 * frost) / max(1.0, dist * 0.03);
+            vec2 off = (vec2(fine.r, mid.r) - 0.5) * 0.014 * near;
+            float r = (0.002 + 0.012 * frost) / max(1.0, dist * 0.03);
             vec3 refl = vec3(0.0);
             vec2 taps[5] = vec2[5](vec2(0.0), vec2(0.4, 1.0), vec2(-0.5, -1.3), vec2(0.9, -0.5), vec2(-0.8, 1.9));
             for (int i = 0; i < 5; i++) {
@@ -94,15 +99,17 @@ const WaterShader = {
             refl *= 0.2;
             float cosT = clamp(V.y, 0.0, 1.0);
             float fresnel = 0.09 + 0.91 * pow(1.0 - cosT, 4.0);
-            vec3 base = vec3(0.020, 0.040, 0.068) * (0.8 + 0.45 * frost);
+            vec3 base = vec3(0.018, 0.038, 0.066) * (0.7 + 0.65 * mid.r);
             vec3 col = mix(base, base * 0.35 + refl * 0.85, fresnel);
-            float drift = smoothstep(0.52, 0.68, frost + (grain - 0.5) * 0.08);
-            col = mix(col, vec3(0.10, 0.135, 0.20) * (0.85 + 0.3 * grain) + refl * 0.1, drift * 0.85);
-            // cracks: thin contour lines of a slow noise field
-            float n1 = vnoise(vec3(p * 0.16 + jitter * 0.12, 31.0));
-            float crack = (1.0 - smoothstep(0.0, 0.006 + dist * 0.00012, abs(n1 - 0.5))) * near;
-            col += vec3(0.07, 0.095, 0.14) * crack * (1.0 - drift);
-            col += vec3(0.05) * step(0.93, grain) * near * drift; // glints
+            // snow drifts with a crisp, powdery edge
+            float drift = smoothstep(0.47, 0.56, frost + (fine.r - 0.5) * 0.22);
+            vec3 powder = vec3(0.105, 0.14, 0.21) * (0.78 + 0.45 * fine.r + 0.25 * fine.b);
+            col = mix(col, powder + refl * 0.08, drift * 0.9);
+            float clear = 1.0 - drift;
+            float crack = max(mid.g, fine.g * 0.55 * near);
+            col += vec3(0.13, 0.18, 0.27) * crack * clear;
+            col += vec3(0.05, 0.07, 0.11) * fine.b * clear * near;
+            col += vec3(0.16) * smoothstep(0.55, 0.8, fine.b) * drift * near; // glints
             return col;
         }
 
@@ -188,6 +195,8 @@ export function createWater(renderer, tier, viewerXZ, { frozen = false } = {}) {
     u.uMicro.value = tier.microDetail;
     u.uRippleOn.value = ripples.enabled ? 1 : 0;
     u.uIce.value = frozen ? 1 : 0;
+    const iceMap = frozen ? createIceTexture(tier.name === 'low' ? 512 : 1024) : null;
+    u.uIceMap.value = iceMap;
     u.uRippleRect.value.set(viewerXZ.x, viewerXZ.y, RIPPLE_AREA, 0);
     if (ripples.enabled) {
         u.uRippleTexel.value = 1 / tier.rippleRes;
@@ -214,6 +223,7 @@ export function createWater(renderer, tier, viewerXZ, { frozen = false } = {}) {
         },
         dispose() {
             ripples.dispose();
+            iceMap?.dispose();
             water.dispose();
             geometry.dispose();
         },

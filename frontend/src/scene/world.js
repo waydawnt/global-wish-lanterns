@@ -194,7 +194,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const sky = createSky({ renderer, baked: !!tier.bakedSky });
     scene.add(sky.mesh);
 
-    const hills = createHills();
+    const hills = createHills({ winter: !!festival?.winter });
     scene.add(hills.group);
 
     // Moonlight + faint sky fill. Lanterns on the pier/bridge add warm point lights.
@@ -204,11 +204,11 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const skyFill = new THREE.HemisphereLight(new THREE.Color(0.10, 0.13, 0.24), new THREE.Color(0.02, 0.018, 0.015), 0.9);
     scene.add(skyFill);
 
-    const terrain = createTerrain(tier);
+    const terrain = createTerrain(tier, { winter: !!festival?.winter });
     scene.add(terrain.mesh);
     const structures = createStructures(renderer, tier);
     scene.add(structures.group);
-    const vegetation = createVegetation(tier);
+    const vegetation = createVegetation(tier, { winter: !!festival?.winter });
     scene.add(vegetation.group);
     if (tier.reflectVegetation === false) {
         // layer 2: seen by the main camera, skipped by the water's mirror

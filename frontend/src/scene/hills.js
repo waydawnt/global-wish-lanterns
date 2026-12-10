@@ -65,7 +65,14 @@ function makeLayer({ radius, base, amplitude, octaves, trees, seed, segments, to
     return geometry;
 }
 
-export function createHills() {
+// Winter versions of each layer's colours: snowy slopes under the moon.
+const WINTER = [
+    { top: [0.042, 0.056, 0.090], bottom: [0.020, 0.028, 0.047] },
+    { top: [0.018, 0.026, 0.044], bottom: [0.036, 0.050, 0.082] },
+    { top: [0.010, 0.016, 0.028], bottom: [0.030, 0.042, 0.070] },
+];
+
+export function createHills({ winter = false } = {}) {
     const group = new THREE.Group();
     group.name = 'hills';
 
@@ -93,7 +100,7 @@ export function createHills() {
     // colours. With fog the far ridges took on exactly the sky's horizon
     // colour and read as an empty band of sky above the treeline.
     const material = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide });
-    const geometries = layers.map(makeLayer);
+    const geometries = layers.map((layer, i) => makeLayer(winter ? { ...layer, ...WINTER[i] } : layer));
     geometries.forEach(g => group.add(new THREE.Mesh(g, material)));
 
     return {

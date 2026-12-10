@@ -60,7 +60,7 @@ function reedGeometry() {
     return g;
 }
 
-function pineGeometry() {
+function pineGeometry(heightSegments = 1) {
     const parts = [];
     const trunk = new THREE.CylinderGeometry(0.12, 0.18, 1.6, 6);
     trunk.translate(0, 0.8, 0);
@@ -69,7 +69,7 @@ function pineGeometry() {
     for (let i = 0; i < tiers; i++) {
         const r = 1.5 * (1 - i / (tiers + 0.6));
         const h = 2.4 - i * 0.25;
-        const c = new THREE.ConeGeometry(r, h, 7);
+        const c = new THREE.ConeGeometry(r, h, 7, heightSegments);
         c.translate(0, 1.4 + i * 1.25 + h / 2, 0);
         parts.push(c);
     }
@@ -100,7 +100,24 @@ const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 
-export function createVegetation(tier) {
+/** Paint snow on the lower edge and the tip of every tier of branches. */
+function addSnow(geometry) {
+    const pos = geometry.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const green = [0.030, 0.062, 0.058], snow = [0.80, 0.90, 1.0];
+    for (let i = 0; i < pos.count; i += 3) {
+        // one triangle at a time: cone sides have two corners on the rim
+        const ys = [pos.getY(i), pos.getY(i + 1), pos.getY(i + 2)];
+        const top = Math.max(...ys);
+        for (let k = 0; k < 3; k++) {
+            const tip = ys[k] === top && top > 1.7;
+            colors.set(tip ? snow : green, (i + k) * 3);
+        }
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+export function createVegetation(tier, { winter = false } = {}) {
     const r = rng(1234);
     const group = new THREE.Group();
     group.name = 'vegetation';
@@ -111,7 +128,7 @@ export function createVegetation(tier) {
     // --- Reeds & cattails in clumps along the shallows ---------------------
     const reedCount = Math.round(3200 * scale);
     const reedGeo = reedGeometry();
-    const reedMat = new THREE.MeshStandardMaterial({ color: 0x2a3518, roughness: 0.9, side: THREE.DoubleSide });
+    const reedMat = new THREE.MeshStandardMaterial({ color: winter ? 0x8793a6 : 0x2a3518, roughness: 0.9, side: THREE.DoubleSide });
     addSway(reedMat, uniforms, 0.05);
     const reeds = new THREE.InstancedMesh(reedGeo, reedMat, reedCount);
     const headGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.28, 6);
@@ -186,9 +203,21 @@ export function createVegetation(tier) {
 
     // --- Pine woods on the banks -----------------------------------------
     const treeCount = Math.round(900 * scale);
-    const pineGeo = pineGeometry();
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x0c140c, roughness: 0.95 });
+    const pineGeo = pineGeometry(winter ? 2 : 1);
+    if (winter) addSnow(pineGeo);
+    const pineMat = new THREE.MeshStandardMaterial(winter
+        ? { vertexColors: true, roughness: 0.95, emissive: 0x070c14 }
+        : { color: 0x0c140c, roughness: 0.95 });
     addSway(pineMat, uniforms, 0.0012);
+    if (winter) {
+        // let the snow catch the moonlight, so it shows at night
+        const sway = pineMat.onBeforeCompile;
+        pineMat.onBeforeCompile = (shader) => {
+            sway(shader);
+            shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+                '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * 0.055;');
+        };
+    }
     const pines = new THREE.InstancedMesh(pineGeo, pineMat, treeCount);
     let treeN = 0;
     for (let tries = 0; tries < treeCount * 6 && treeN < treeCount; tries++) {
