@@ -6,7 +6,7 @@
 const STORAGE_KEY = 'gwl-sound';
 
 // theme: 'auto' (festive during festivals, dreamy otherwise) | 'dreamy' | 'festive' | 'raga'
-const defaults = { enabled: true, music: true, volume: 0.6, theme: 'auto' };
+const defaults = { enabled: true, music: true, volume: 0.6, theme: 'auto', carol: 'jingle' };
 
 export function getSoundSettings() {
     try {
@@ -156,6 +156,8 @@ export function setFestiveDefault(theme) {
 }
 
 function resolvedTheme() {
+    // at Christmas the settings offer carols in place of the other themes
+    if (festiveDefault === 'christmas') return 'christmas';
     if (settings.theme === 'auto' || !settings.theme) return festiveDefault || 'dreamy';
     return settings.theme;
 }
@@ -295,20 +297,28 @@ const JOY_TO_THE_WORLD = {
     bar: 4,
     chords: ['C', 'G', 'F', 'C', 'C', 'C', 'G', 'C', 'G', 'C'],
 };
-const CAROLS = [JINGLE_BELLS, WE_WISH_YOU, DECK_THE_HALLS, SILENT_NIGHT, JOY_TO_THE_WORLD, WE_WISH_YOU];
+/** The carols offered in settings; the chosen one loops. */
+export const CAROLS = [
+    { id: 'jingle', label: 'Jingle Bells', song: JINGLE_BELLS },
+    { id: 'wewish', label: 'We Wish You', song: WE_WISH_YOU },
+    { id: 'deck', label: 'Deck the Halls', song: DECK_THE_HALLS },
+    { id: 'silent', label: 'Silent Night', song: SILENT_NIGHT },
+    { id: 'joy', label: 'Joy to the World', song: JOY_TO_THE_WORLD },
+];
 const CHORDS = {
     C: [130.81, 196.0, 329.63], F: [87.31, 174.61, 261.63], G: [98.0, 196.0, 293.66],
     D: [73.42, 185.0, 293.66], A: [110.0, 220.0, 277.18], B: [123.47, 185.0, 293.66], E: [82.41, 196.0, 329.63],
 };
 
 const THEMES = {
-    // A continuous medley of music-box carols. Each one is booked to start
-    // exactly as the previous one ends; play() returns the seconds until the
-    // next needs booking.
+    // One music-box carol on a seamless loop: each repeat is booked to start
+    // exactly as the last one ends. play() returns the seconds until the
+    // next repeat needs booking.
     christmas: {
-        chords: CAROLS,
-        play(bus, carol, t) {
-            const { beat, notes, bar, chords, pickup = 0, bells } = carol;
+        chords: [null],
+        play(bus, _, t) {
+            const { song } = CAROLS.find(c => c.id === settings.carol) || CAROLS[0];
+            const { beat, notes, bar, chords, pickup = 0, bells } = song;
             const start = Math.max(t + 0.3, bus.nextCarol || 0);
             let at = start;
             for (const [midi, beats] of notes) {
@@ -322,7 +332,7 @@ const THEMES = {
             if (bells) {
                 for (let b = 0; first + b * beat < at; b++) jingle(bus, first + b * beat, b % 2 ? 0.001 : 0.0018);
             }
-            bus.nextCarol = at + beat * 2; // two beats' breath, then straight on
+            bus.nextCarol = at;
             return bus.nextCarol - t - 2;
         },
     },
@@ -404,11 +414,11 @@ function startMusic() {
 }
 
 /** Crossfade to the current theme. */
-function restartMusic() {
+function restartMusic(fade = 1.2) {
     if (!ctx) return;
     const old = themeBus;
     if (old) {
-        old.gain.setTargetAtTime(0, ctx.currentTime, 1.2);
+        old.gain.setTargetAtTime(0, ctx.currentTime, fade);
         setTimeout(() => old.disconnect(), 8000);
     }
     startMusic();
@@ -477,8 +487,10 @@ export function initAmbience() {
 
 export function updateSoundSettings(patch) {
     const themeChanged = patch.theme !== undefined && patch.theme !== settings.theme;
+    const carolChanged = patch.carol !== undefined && patch.carol !== settings.carol;
     settings = { ...settings, ...patch };
     if (themeChanged) restartMusic();
+    else if (carolChanged) restartMusic(0.15); // quick, so two tunes never clash
     saveSettings(settings);
     if (settings.enabled && !started) start();
     applySettings();

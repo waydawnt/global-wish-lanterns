@@ -4,7 +4,7 @@ import { io } from 'socket.io-client';
 import { API_URL } from './config';
 import { attachSocket, markSent, subscribe } from './wishStore';
 import { resolveTier, getQualityPreference, setQualityPreference, TIERS, TIER_ORDER } from './scene/quality';
-import { initAmbience, getSoundSettings, updateSoundSettings, setFestiveDefault, MUSIC_THEMES } from './ambience';
+import { initAmbience, getSoundSettings, updateSoundSettings, setFestiveDefault, MUSIC_THEMES, CAROLS } from './ambience';
 import { DEFAULT_STYLE, normalizeStyle } from './lanternStyles';
 import { getActiveFestival } from './festivals';
 import LanternMaker from './components/LanternMaker';
@@ -129,7 +129,7 @@ function Toggle({ checked, onChange, children }) {
     );
 }
 
-function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, sound, onSound }) {
+function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, sound, onSound, christmas }) {
     const [open, setOpen] = useState(false);
     return (
         <div className="quality-menu">
@@ -149,22 +149,28 @@ function SettingsMenu({ preference, onQuality, stats, cameraMode, onCameraMode, 
                     <div className="quality-title">Sound</div>
                     <Toggle checked={sound.enabled} onChange={(v) => onSound({ enabled: v })}>Nature sounds</Toggle>
                     <Toggle checked={sound.music} onChange={(v) => onSound({ music: v })}>Soft music</Toggle>
-                    {sound.music && (
-                        <div className="theme-chips" role="radiogroup" aria-label="Music">
-                            {MUSIC_THEMES.map(t => (
-                                <button
-                                    key={t.id}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={(sound.theme || 'auto') === t.id}
-                                    className={`chip ${(sound.theme || 'auto') === t.id ? 'selected' : ''}`}
-                                    onClick={() => onSound({ theme: t.id })}
-                                >
-                                    {t.label}
-                                </button>
-                            ))}
-                        </div>
-                    )}
+                    {sound.music && (() => {
+                        // at Christmas, pick a carol; otherwise a music theme
+                        const options = christmas ? CAROLS : MUSIC_THEMES;
+                        const key = christmas ? 'carol' : 'theme';
+                        const current = sound[key] || options[0].id;
+                        return (
+                            <div className="theme-chips" role="radiogroup" aria-label={christmas ? 'Christmas song' : 'Music'}>
+                                {options.map(o => (
+                                    <button
+                                        key={o.id}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={current === o.id}
+                                        className={`chip ${current === o.id ? 'selected' : ''}`}
+                                        onClick={() => onSound({ [key]: o.id })}
+                                    >
+                                        {o.label}
+                                    </button>
+                                ))}
+                            </div>
+                        );
+                    })()}
                     <input
                         className="settings-slider"
                         type="range" min="0" max="1" step="0.05"
@@ -526,6 +532,7 @@ function MainWorld() {
                     onCameraMode={changeCameraMode}
                     sound={sound}
                     onSound={changeSound}
+                    christmas={festival?.music === 'christmas'}
                 />
             )}
 
