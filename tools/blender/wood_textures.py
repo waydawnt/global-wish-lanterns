@@ -90,6 +90,7 @@ def save(name, rgb, non_color=False):
 
 # Albedo is authored in sRGB-looking values; store as-is (sRGB JPEG).
 paths = [
+    # the site loads WebP copies of these: convert before replacing them
     save('wood_albedo.jpg', col),
     save('wood_normal.jpg', normal, True),
     save('wood_rough.jpg', np.repeat(rough[..., None], 3, -1), True),

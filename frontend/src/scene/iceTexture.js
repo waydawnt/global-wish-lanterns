@@ -86,15 +86,24 @@ export function createIceTexture(size = 1024) {
     });
 
     const octaves = [[5, 0.5], [11, 0.25], [23, 0.13], [53, 0.08], [131, 0.04]].map(([p, a]) => [tileNoise(rand, p), a]);
+    // The drift noise is soft, so it is worked out at half resolution (four
+    // times quicker); the cracks and scratches stay at full sharpness.
+    const half = size / 2;
+    const soft = new Uint8Array(half * half);
+    for (let y = 0; y < half; y++) {
+        for (let x = 0; x < half; x++) {
+            let n = 0;
+            for (const [fn, amp] of octaves) n += fn(x / half, y / half) * amp;
+            soft[y * half + x] = Math.max(0, Math.min(255, n * 255));
+        }
+    }
     const data = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++) {
+        const row = (y >> 1) * half;
         for (let x = 0; x < size; x++) {
-            const u = x / size, w = y / size;
-            let n = 0;
-            for (const [fn, amp] of octaves) n += fn(u, w) * amp;
             const i = (y * size + x) * 4;
             const speckle = rand() > 0.993 ? 200 : rand() * 40;
-            data[i] = Math.max(0, Math.min(255, n * 255));
+            data[i] = soft[row + (x >> 1)];
             data[i + 1] = cracks[i];
             data[i + 2] = Math.min(255, scratches[i] + speckle);
             data[i + 3] = 255;

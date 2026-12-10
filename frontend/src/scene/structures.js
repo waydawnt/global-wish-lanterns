@@ -89,9 +89,9 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
     const pending = []; // everything the pier needs before it can be shown
     let modelDone;
     pending.push(new Promise(resolve => { modelDone = resolve; }));
-    const woodMap = loadTexture(texLoader, `${BASE}textures/wood_albedo.jpg`, true, anisotropy, pending);
-    const woodNormal = loadTexture(texLoader, `${BASE}textures/wood_normal.jpg`, false, anisotropy, pending);
-    const woodRough = loadTexture(texLoader, `${BASE}textures/wood_rough.jpg`, false, anisotropy, pending);
+    const woodMap = loadTexture(texLoader, `${BASE}textures/wood_albedo.webp`, true, anisotropy, pending);
+    const woodNormal = loadTexture(texLoader, `${BASE}textures/wood_normal.webp`, false, anisotropy, pending);
+    const woodRough = loadTexture(texLoader, `${BASE}textures/wood_rough.webp`, false, anisotropy, pending);
 
     const materials = {
         Wood: new THREE.MeshStandardMaterial({
