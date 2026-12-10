@@ -40,10 +40,23 @@ const LakeScene = ({ tier, cameraMode = 'shore', festival = null, onLanternClick
             else if (event.type === 'add') world.addWish(event.wish, { live: true, own: event.own });
         });
 
-        // Reveal once the first frames are on screen.
-        const reveal = requestAnimationFrame(() => requestAnimationFrame(() => callbacks.current.onLoaded?.()));
+        // Reveal once the pier has loaded and been drawn, so nothing pops in
+        // afterwards. On a very slow connection, don't wait forever.
+        let reveal = 0;
+        let revealed = false;
+        const show = () => {
+            if (revealed) return;
+            revealed = true;
+            reveal = requestAnimationFrame(() => {
+                reveal = requestAnimationFrame(() => callbacks.current.onLoaded?.());
+            });
+        };
+        world.ready.then(show);
+        const giveUp = setTimeout(show, 15000);
 
         return () => {
+            revealed = true;
+            clearTimeout(giveUp);
             cancelAnimationFrame(reveal);
             unsubscribe();
             world.dispose();

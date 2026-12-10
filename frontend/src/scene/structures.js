@@ -70,8 +70,10 @@ function createGlassMaterial() {
     });
 }
 
-function loadTexture(loader, url, srgb, anisotropy) {
-    const t = loader.load(url);
+function loadTexture(loader, url, srgb, anisotropy, pending) {
+    let done;
+    pending.push(new Promise(resolve => { done = resolve; }));
+    const t = loader.load(url, done, undefined, done);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.anisotropy = anisotropy;
@@ -84,9 +86,12 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
 
     const anisotropy = Math.min(tier.name === 'low' || tier.name === 'phone' ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
     const texLoader = new THREE.TextureLoader();
-    const woodMap = loadTexture(texLoader, `${BASE}textures/wood_albedo.jpg`, true, anisotropy);
-    const woodNormal = loadTexture(texLoader, `${BASE}textures/wood_normal.jpg`, false, anisotropy);
-    const woodRough = loadTexture(texLoader, `${BASE}textures/wood_rough.jpg`, false, anisotropy);
+    const pending = []; // everything the pier needs before it can be shown
+    let modelDone;
+    pending.push(new Promise(resolve => { modelDone = resolve; }));
+    const woodMap = loadTexture(texLoader, `${BASE}textures/wood_albedo.jpg`, true, anisotropy, pending);
+    const woodNormal = loadTexture(texLoader, `${BASE}textures/wood_normal.jpg`, false, anisotropy, pending);
+    const woodRough = loadTexture(texLoader, `${BASE}textures/wood_rough.jpg`, false, anisotropy, pending);
 
     const materials = {
         Wood: new THREE.MeshStandardMaterial({
@@ -151,11 +156,13 @@ export function createStructures(renderer, tier, { onLoaded } = {}) {
             lights.push(light);
         });
         draco.dispose();
-        onLoaded?.();
+        modelDone();
     }, undefined, (err) => {
         console.warn('Could not load lake structures:', err);
-        onLoaded?.();
+        modelDone();
     });
+
+    Promise.all(pending).then(() => onLoaded?.());
 
     return {
         group,

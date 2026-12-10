@@ -206,7 +206,9 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
 
     const terrain = createTerrain(tier, { winter: !!festival?.winter });
     scene.add(terrain.mesh);
-    const structures = createStructures(renderer, tier);
+    let structuresLoaded;
+    const ready = new Promise(resolve => { structuresLoaded = resolve; });
+    const structures = createStructures(renderer, tier, { onLoaded: () => structuresLoaded() });
     scene.add(structures.group);
     const vegetation = createVegetation(tier, { winter: !!festival?.winter });
     scene.add(vegetation.group);
@@ -914,6 +916,6 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     return {
         addWish, resetWishes, setCameraMode, enterComposer, updateComposer, cancelComposer, releaseComposer,
         followOwn, stopFollow, addFeatured, addMine, setWishOfNight, followWishOfNight, followWish: (id) => { const it = lanterns.findByWishId(id); return it ? followLantern(it) : false; },
-        hasOwn: () => ownItems.length > 0, dispose,
+        hasOwn: () => ownItems.length > 0, ready, dispose,
     };
 }
