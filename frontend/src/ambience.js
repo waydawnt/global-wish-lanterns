@@ -24,6 +24,8 @@ let ctx = null;
 let master = null;
 let musicBus = null;
 let natureBus = null; // wind, water, crickets
+let recordedBus = null; // pre-rendered music
+let natureQuiet = false;
 let reverb = null;
 let settings = getSoundSettings();
 let timers = [];
@@ -115,7 +117,8 @@ function startCrickets() {
         panner.connect(natureBus);
         const chirp = () => {
             const t0 = ctx.currentTime + 0.02;
-            const pulses = 3 + Math.floor(Math.random() * 2);
+            // while the nature sounds are muted, don't spend effort making them
+            const pulses = natureQuiet ? 0 : 3 + Math.floor(Math.random() * 2);
             for (let i = 0; i < pulses; i++) {
                 const t = t0 + i * 0.045;
                 const osc = ctx.createOscillator();
@@ -310,30 +313,81 @@ const CHORDS = {
     D: [73.42, 185.0, 293.66], A: [110.0, 220.0, 277.18], B: [123.47, 185.0, 293.66], E: [82.41, 196.0, 329.63],
 };
 
+const carolCache = {}; // id -> Promise<AudioBuffer>
+
+/** Render one pass of a carol (with its reverb) into a loopable buffer. */
+async function renderCarol({ beat, notes, bar, chords, pickup = 0, bells }) {
+    const rate = 24000; // plenty for a music box, and quick to render
+    const tail = 5;     // seconds for the last notes to ring out
+    const length = notes.reduce((sum, [, beats]) => sum + beats * beat, 0);
+    const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const offline = new Offline(2, Math.ceil((length + tail) * rate), rate);
+
+    // The instruments below build on `ctx`, so point it at the offline
+    // context while the notes are laid out (all of this is synchronous).
+    const live = ctx;
+    ctx = offline;
+    try {
+        const bus = offline.createGain();
+        const dry = offline.createGain();
+        dry.gain.value = 0.4;
+        bus.connect(dry).connect(offline.destination);
+        const room = offline.createConvolver();
+        room.buffer = impulse(4.5, 2.6);
+        const wet = offline.createGain();
+        wet.gain.value = 0.55;
+        bus.connect(room).connect(wet).connect(offline.destination);
+
+        let at = 0;
+        for (const [midi, beats] of notes) {
+            pluck(bus, 440 * Math.pow(2, (midi - 69) / 12), at, { level: 0.016, decay: 1.9, overtone: 0.45 });
+            at += beats * beat;
+        }
+        const first = pickup * beat;
+        chords.forEach((name, i) => {
+            pad(bus, CHORDS[name], first + i * bar * beat, bar * beat, { level: 0.022, cutoff: 1100, attack: 0.25, release: 0.5 });
+        });
+        if (bells) {
+            for (let b = 0; first + b * beat < length; b++) jingle(bus, first + b * beat, b % 2 ? 0.001 : 0.0018);
+        }
+    } finally {
+        ctx = live;
+    }
+
+    const rendered = await offline.startRendering();
+    // fold the ringing tail back onto the start, so the repeat is seamless
+    const frames = Math.round(length * rate);
+    const loop = live.createBuffer(2, frames, rate);
+    for (let c = 0; c < 2; c++) {
+        const all = rendered.getChannelData(c);
+        const out = loop.getChannelData(c);
+        out.set(all.subarray(0, frames));
+        for (let i = frames; i < all.length; i++) out[(i - frames) % frames] += all[i];
+    }
+    return loop;
+}
+
 const THEMES = {
-    // One music-box carol on a seamless loop: each repeat is booked to start
-    // exactly as the last one ends. play() returns the seconds until the
-    // next repeat needs booking.
+    // One music-box carol on a seamless loop. It is rendered to a recording
+    // first: synthesising hundreds of notes live makes phones stutter.
     christmas: {
-        chords: [null],
-        play(bus, _, t) {
-            const { song } = CAROLS.find(c => c.id === settings.carol) || CAROLS[0];
-            const { beat, notes, bar, chords, pickup = 0, bells } = song;
-            const start = Math.max(t + 0.3, bus.nextCarol || 0);
-            let at = start;
-            for (const [midi, beats] of notes) {
-                pluck(bus, 440 * Math.pow(2, (midi - 69) / 12), at, { level: 0.016, decay: 1.9, overtone: 0.45 });
-                at += beats * beat;
+        async loop(bus) {
+            const carol = CAROLS.find(c => c.id === settings.carol) || CAROLS[0];
+            carolCache[carol.id] ||= renderCarol(carol.song);
+            let buffer;
+            try {
+                buffer = await carolCache[carol.id];
+            } catch (err) {
+                delete carolCache[carol.id];
+                console.warn('Could not prepare the carol:', err);
+                return;
             }
-            const first = start + pickup * beat;
-            chords.forEach((name, i) => {
-                pad(bus, CHORDS[name], first + i * bar * beat, bar * beat, { level: 0.022, cutoff: 1100, attack: 0.25, release: 0.5 });
-            });
-            if (bells) {
-                for (let b = 0; first + b * beat < at; b++) jingle(bus, first + b * beat, b % 2 ? 0.001 : 0.0018);
-            }
-            bus.nextCarol = at;
-            return bus.nextCarol - t - 2;
+            if (themeBus !== bus) return; // another song was picked meanwhile
+            bus.source = ctx.createBufferSource();
+            bus.source.buffer = buffer;
+            bus.source.loop = true;
+            bus.source.connect(bus);
+            bus.source.start();
         },
     },
     // Slow drifting chords with an occasional high bell (the original pad).
@@ -396,8 +450,13 @@ let themeBus = null;
 function startMusic() {
     const theme = THEMES[resolvedTheme()] || THEMES.dreamy;
     const bus = ctx.createGain();
-    bus.connect(musicBus);
+    // a recording already has its reverb, so it skips the live one
+    bus.connect(theme.loop ? recordedBus : musicBus);
     themeBus = bus;
+    if (theme.loop) {
+        theme.loop(bus);
+        return;
+    }
     let index = 0;
     const play = () => {
         if (themeBus !== bus) return; // a newer theme took over
@@ -419,7 +478,7 @@ function restartMusic(fade = 1.2) {
     const old = themeBus;
     if (old) {
         old.gain.setTargetAtTime(0, ctx.currentTime, fade);
-        setTimeout(() => old.disconnect(), 8000);
+        setTimeout(() => { old.source?.stop(); old.disconnect(); }, 8000);
     }
     startMusic();
 }
@@ -429,10 +488,12 @@ function applySettings() {
     const t = ctx.currentTime;
     master.gain.setTargetAtTime(settings.enabled ? settings.volume : 0, t, 0.3);
     musicBus.gain.setTargetAtTime(settings.music ? 1 : 0, t, 0.8);
+    recordedBus.gain.setTargetAtTime(settings.music ? 1 : 0, t, 0.8);
     // The carols play on their own: wind, water and crickets would muddy them
     // (and there are no crickets on a frozen lake).
     const carols = settings.music && resolvedTheme() === 'christmas';
     natureBus.gain.setTargetAtTime(carols ? 0 : 1, t, 0.5);
+    natureQuiet = carols;
 }
 
 function start() {
@@ -440,7 +501,8 @@ function start() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     started = true;
-    ctx = new AC();
+    // a larger audio buffer rides out busy moments in the 3D scene without crackling
+    ctx = new AC({ latencyHint: 'balanced' });
     const comp = ctx.createDynamicsCompressor();
     comp.connect(ctx.destination);
     master = ctx.createGain();
@@ -461,6 +523,8 @@ function start() {
 
     natureBus = ctx.createGain();
     natureBus.connect(master);
+    recordedBus = ctx.createGain();
+    recordedBus.connect(master);
 
     startWind();
     startWater();
