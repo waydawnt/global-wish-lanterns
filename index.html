@@ -4,22 +4,37 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     
-    <title>Global Wishes | Release a Lantern</title>
+    <title>Global Wishes | Release a Wish Lantern Online</title>
     <!-- the pier: start downloading it alongside the app, not after -->
     <link rel="preload" href="/models/lake_structures.glb" as="fetch" crossorigin="anonymous">
-    <link rel="preload" href="/textures/wood_albedo.jpg" as="image" crossorigin="anonymous">
-    <link rel="preload" href="/textures/wood_normal.jpg" as="image" crossorigin="anonymous">
-    <link rel="preload" href="/textures/wood_rough.jpg" as="image" crossorigin="anonymous">
+    <link rel="preload" href="/textures/wood_albedo.webp" as="image" crossorigin="anonymous">
+    <link rel="preload" href="/textures/wood_normal.webp" as="image" crossorigin="anonymous">
+    <link rel="preload" href="/textures/wood_rough.webp" as="image" crossorigin="anonymous">
     <link rel="preload" href="/draco/draco_wasm_wrapper.js" as="fetch" crossorigin="anonymous">
     <link rel="preload" href="/draco/draco_decoder.wasm" as="fetch" crossorigin="anonymous">
-    <meta name="title" content="Global Wishes | Release a Lantern">
-    <meta name="description" content="Join thousands of people worldwide. Type a wish and watch it float into the night sky in real-time.">
+    <meta name="title" content="Global Wishes | Release a Wish Lantern Online">
+    <meta name="description" content="Make a wish and release a glowing sky lantern online. Free, no sign-up. Read wishes from people around the world as their lanterns float over a moonlit lake.">
+    <link rel="canonical" href="https://globalwishes.in/">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Global Wishes",
+        "alternateName": ["Global Wish Lanterns", "Wish Lanterns Online"],
+        "url": "https://globalwishes.in/",
+        "description": "Make a wish and release a glowing sky lantern online. Free, no sign-up. Read wishes from people around the world as their lanterns float over a moonlit lake.",
+        "image": "https://globalwishes.in/og-image.jpg",
+        "applicationCategory": "EntertainmentApplication",
+        "operatingSystem": "Any",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
     <meta name="theme-color" content="#000000" /> <link rel="icon" type="image/png" href="/lantern-icon.png">
 
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://globalwishes.in/">
-    <meta property="og:title" content="Global Wishes | Release a Lantern 🏮">
-    <meta property="og:description" content="Join thousands of people worldwide. Type a wish and watch it float into the night sky in real-time.">
+    <meta property="og:title" content="Global Wishes | Release a Wish Lantern Online 🏮">
+    <meta property="og:description" content="Make a wish and release a glowing sky lantern online. Free, no sign-up. Read wishes from people around the world as their lanterns float over a moonlit lake.">
     <meta property="og:image" content="https://globalwishes.in/og-image.jpg">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -28,14 +43,23 @@
 
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="https://globalwishes.in/">
-    <meta name="twitter:title" content="Global Wishes | Release a Lantern 🏮">
+    <meta name="twitter:title" content="Global Wishes | Release a Wish Lantern Online 🏮">
     <meta name="twitter:description" content="What is your wish for the world? Release your lantern and watch it glow.">
     <meta name="twitter:image" content="https://globalwishes.in/og-image.jpg">
     <meta name="twitter:image:alt" content="Glowing paper lanterns rising over a quiet lake at night">
-    <script type="module" crossorigin src="/assets/index-BbRNgF1V.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BJGPTORf.css">
+    <script type="module" crossorigin src="/assets/index-TZOLO5ST.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CGHKD9lm.css">
+    <link rel="modulepreload" crossorigin href="/assets/LakeScene-oK5t9dq0.js">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main style="position:fixed;inset:0;overflow:auto;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;background:#000;color:#cbb896;font-family:Georgia,serif;line-height:1.6">
+        <h1 style="color:#ffaa00;font-size:1.8rem;margin:0 0 12px">Release a wish lantern online</h1>
+        <p style="max-width:32em;margin:0 0 10px">Global Wishes is a free online sky lantern. Write your wish, light the lantern and watch it float over a moonlit lake.</p>
+        <p style="max-width:32em;margin:0">Tap any lantern to read a wish from someone else in the world. No sign-up needed.</p>
+        <p style="margin-top:20px;color:#ffaa00">Lighting the lanterns…</p>
+      </main>
+    </div>
+    <noscript>Global Wishes needs JavaScript to show the lanterns.</noscript>
   </body>
 </html>
