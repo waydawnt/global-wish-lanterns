@@ -453,8 +453,14 @@ function MainWorld() {
 
     return (
         <div className="App">
+            {/* for search engines and screen readers: what this page is */}
+            <div className="sr-only">
+                <h1>Global Wishes: release a wish lantern online</h1>
+                <p>Write a wish, light a sky lantern and watch it float over a moonlit lake. Tap any lantern to read a wish from someone else in the world.</p>
+            </div>
+
             <div className={`loading-screen ${isLoading ? 'visible' : 'hidden'}`}>
-                <h1 className="glowing-text">Lighting the lanterns...</h1>
+                <p className="glowing-text">Lighting the lanterns...</p>
             </div>
 
             <Suspense fallback={null}>

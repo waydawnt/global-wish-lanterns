@@ -665,3 +665,11 @@ body {
   .maker-compact.step-2 { max-height: 46vh; max-height: 46dvh; }
 }
 
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
