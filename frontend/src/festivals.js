@@ -1,7 +1,24 @@
-// New Year is the one celebration. It follows the visitor's local date, so it
-// arrives at each visitor's own midnight. It only changes the lanterns
-// (suggested styles) and the sky (fireworks), never the scenery.
-// Preview with ?festival=new-year, or hide with ?festival=none.
+// Two celebrations, both on fixed dates in the visitor's local time:
+// Christmas (frozen lake, snow, a tree, Santa) and New Year (fireworks).
+// Preview with ?festival=christmas or ?festival=new-year, hide with
+// ?festival=none.
+
+const CHRISTMAS = {
+    id: 'christmas',
+    name: 'Christmas',
+    greeting: 'Merry Christmas',
+    icon: '🎄',
+    from: '12-20',
+    to: '12-26',
+    presets: [
+        { label: 'Christmas red', style: { shape: 'classic', paper: 'crimson', pattern: 'stars', flame: 'golden' } },
+        { label: 'Evergreen', style: { shape: 'star', paper: 'jade', pattern: 'none', flame: 'golden' } },
+        { label: 'Golden star', style: { shape: 'star', paper: 'gold', pattern: 'stars', flame: 'warm' } },
+    ],
+    sky: {},
+    winter: true, // frozen lake, snowfall, tree, lights, Santa
+    music: 'christmas',
+};
 
 const NEW_YEAR = {
     id: 'new-year',
@@ -24,13 +41,16 @@ function getOverride() {
     }
 }
 
-/** The New Year celebration on Dec 31 and Jan 1 (local time), else null. */
+/** The festival on this local date, or null. */
 export function getActiveFestival(date = new Date()) {
     const override = getOverride();
     if (override === 'none') return null;
-    if (override === NEW_YEAR.id) return NEW_YEAR;
-    const month = date.getMonth(), day = date.getDate();
-    return (month === 11 && day === 31) || (month === 0 && day === 1) ? NEW_YEAR : null;
+    const forced = [CHRISTMAS, NEW_YEAR].find(f => f.id === override);
+    if (forced) return forced;
+    const month = date.getMonth() + 1, day = date.getDate();
+    if ((month === 12 && day === 31) || (month === 1 && day === 1)) return NEW_YEAR;
+    const md = `${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return md >= CHRISTMAS.from && md <= CHRISTMAS.to ? CHRISTMAS : null;
 }
 
 /** Seconds until local midnight on Jan 1 (negative once it has passed). */

@@ -12,7 +12,8 @@ import { createHills } from './hills.js';
 import { LanternSystem, HeroLantern } from './lanterns.js';
 import { LabelPool } from './labels.js';
 import { createFireflies } from './fireflies.js';
-import { playPlip } from '../ambience.js';
+import { createChristmas } from './christmas.js';
+import { playPlip, playSleighBells } from '../ambience.js';
 import { createTerrain, shoreZ, terrainHeight, landDistance } from './terrain.js';
 import { createStructures } from './structures.js';
 import { createVegetation } from './vegetation.js';
@@ -216,7 +217,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         camera.layers.enable(2);
     }
 
-    const water = createWater(renderer, tier, RIPPLE_CENTER);
+    const water = createWater(renderer, tier, RIPPLE_CENTER, { frozen: !!festival?.winter });
     scene.add(water.mesh);
 
     const radialSegments = { low: 12, phone: 16 }[tier.name] ?? 24;
@@ -239,6 +240,14 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
     const fireflies = createFireflies(tier.fireflies, EYE);
     scene.add(fireflies.points);
 
+    // Christmas: tree on the ice, lights, snow, Santa. No lily pads on ice.
+    if (festival?.winter) {
+        const pads = vegetation.group.getObjectByName('lilypads');
+        if (pads) pads.visible = false;
+    }
+    const christmas = festival?.winter ? createChristmas(tier, EYE, { onSanta: playSleighBells }) : null;
+    if (christmas) scene.add(christmas.group);
+
     // New Year sky: fireworks, scaled by quality tier.
     const sky_ = festival?.sky || {};
     const fireworks = sky_.fireworks ? createFireworks(tier, EYE) : null;
@@ -248,6 +257,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         lanterns.setViewport(camera, height());
         fireflies.setScale(height() * dpr, camera.fov);
         fireworks?.setScale(height() * dpr, camera.fov);
+        christmas?.setScale(height() * dpr, camera.fov);
     };
     setCameraMode(initialCameraMode); // also sets the viewport uniforms
 
@@ -802,6 +812,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         labels.update(dt, lanterns, camera);
         water.update(elapsed, dt);
         fireflies.update(elapsed);
+        christmas?.update(elapsed, dt, camera, cameraMode === 'shore');
         if (fireworks) {
             // a gentle show all evening, a finale around local midnight
             const toMidnight = secondsToNewYear();
@@ -879,6 +890,7 @@ export function createWorld(container, { tier, onLanternClick, onStats, onFollow
         labels.dispose();
         fireflies.dispose();
         fireworks?.dispose();
+        christmas?.dispose();
         terrain.dispose();
         structures.dispose();
         vegetation.dispose();

@@ -180,6 +180,7 @@ export function createVegetation(tier) {
         }
     }
     pads.count = padN;
+    pads.name = 'lilypads';
     group.add(pads);
     disposables.push(padGeo, padMat);
 

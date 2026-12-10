@@ -144,15 +144,15 @@ export const MUSIC_THEMES = [
     { id: 'raga', label: 'Raga' },
 ];
 
-let festiveDefault = false;
-/** Set once by the app: during a festival, 'auto' picks the festive theme. */
-export function setFestiveDefault(on) {
-    festiveDefault = !!on;
+let festiveDefault = null;
+/** Set once by the app: during a festival, 'auto' picks that festival's theme. */
+export function setFestiveDefault(theme) {
+    festiveDefault = theme || null;
     if (ctx) restartMusic();
 }
 
 function resolvedTheme() {
-    if (settings.theme === 'auto' || !settings.theme) return festiveDefault ? 'festive' : 'dreamy';
+    if (settings.theme === 'auto' || !settings.theme) return festiveDefault || 'dreamy';
     return settings.theme;
 }
 
@@ -193,7 +193,84 @@ function pluck(bus, f, t, { level = 0.012, decay = 4, overtone = 0.25 } = {}) {
     });
 }
 
+/** One shake of sleigh bells: a few high metallic partials, very short. */
+function jingle(bus, t, level = 0.004) {
+    [0, 0.045].forEach((delay, k) => {
+        [4186, 5274, 6272, 7459].forEach((f, i) => {
+            const osc = ctx.createOscillator();
+            osc.frequency.value = f * (1 + (Math.random() - 0.5) * 0.02);
+            const g = ctx.createGain();
+            const at = t + delay + i * 0.004;
+            g.gain.setValueAtTime(0, at);
+            g.gain.linearRampToValueAtTime(level * (k ? 0.6 : 1), at + 0.004);
+            g.gain.exponentialRampToValueAtTime(0.0001, at + 0.13);
+            osc.connect(g).connect(bus);
+            osc.start(at);
+            osc.stop(at + 0.16);
+        });
+    });
+}
+
+/** Sleigh bells passing by, for when Santa appears. */
+export function playSleighBells() {
+    if (!ctx || !settings.enabled) return;
+    const t = ctx.currentTime + 0.1;
+    for (let i = 0; i < 18; i++) jingle(master, t + i * 0.28, 0.006 * Math.sin((Math.PI * (i + 1)) / 19));
+}
+
+// Two traditional (public domain) carols as [MIDI note, beats].
+const E = 76, F = 77, G = 79, C = 72, D = 74;
+const CAROLS = [
+    { // Jingle Bells (chorus)
+        beat: 0.34,
+        notes: [
+            [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
+            [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [E, 1], [D, 1], [D, 1], [E, 1], [D, 2], [G, 2],
+            [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
+            [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [G, 1], [G, 1], [F, 1], [D, 1], [C, 4],
+        ],
+        bar: 4, // beats per chord
+        chords: ['C', 'C', 'C', 'C', 'F', 'C', 'D', 'G', 'C', 'C', 'C', 'C', 'F', 'C', 'G', 'C'],
+    },
+    { // We Wish You a Merry Christmas
+        beat: 0.4,
+        pickup: 1,
+        notes: [
+            [74, 1],
+            [79, 1], [79, 0.5], [81, 0.5], [79, 0.5], [78, 0.5], [76, 1], [76, 1], [76, 1],
+            [81, 1], [81, 0.5], [83, 0.5], [81, 0.5], [79, 0.5], [78, 1], [74, 1], [74, 1],
+            [83, 1], [83, 0.5], [84, 0.5], [83, 0.5], [81, 0.5], [79, 1], [76, 1], [74, 0.5], [74, 0.5],
+            [76, 1], [81, 1], [78, 1], [79, 3],
+        ],
+        bar: 3,
+        chords: ['G', 'C', 'A', 'D', 'B', 'E', 'C', 'G'],
+    },
+];
+const CHORDS = {
+    C: [130.81, 196.0, 329.63], F: [87.31, 174.61, 261.63], G: [98.0, 196.0, 293.66],
+    D: [73.42, 185.0, 293.66], A: [110.0, 220.0, 277.18], B: [123.47, 185.0, 293.66], E: [82.41, 196.0, 329.63],
+};
+
 const THEMES = {
+    // Music-box carols with sleigh bells. play() returns the seconds until
+    // the next one, so each carol finishes before the other starts.
+    christmas: {
+        chords: CAROLS,
+        play(bus, carol, t) {
+            const { beat, notes, bar, chords, pickup = 0 } = carol;
+            let at = t + 0.3;
+            for (const [midi, beats] of notes) {
+                pluck(bus, 440 * Math.pow(2, (midi - 69) / 12), at, { level: 0.016, decay: 1.9, overtone: 0.45 });
+                at += beats * beat;
+            }
+            const first = t + 0.3 + pickup * beat;
+            chords.forEach((name, i) => {
+                pad(bus, CHORDS[name], first + i * bar * beat, bar * beat, { level: 0.022, cutoff: 1100, attack: 0.25, release: 0.5 });
+            });
+            for (let b = 0; first + b * beat < at; b++) jingle(bus, first + b * beat, b % 2 ? 0.0012 : 0.0022);
+            return at - t + 5; // a quiet breath before the next carol
+        },
+    },
     // Slow drifting chords with an occasional high bell (the original pad).
     dreamy: {
         chords: [
@@ -261,8 +338,8 @@ function startMusic() {
         if (themeBus !== bus) return; // a newer theme took over
         const chord = theme.chords[index % theme.chords.length];
         index++;
-        theme.play(bus, chord, ctx.currentTime + 0.05, theme.dur);
-        timers.push(setTimeout(play, (theme.dur - 2) * 1000));
+        const wait = theme.play(bus, chord, ctx.currentTime + 0.05, theme.dur) ?? theme.dur - 2;
+        timers.push(setTimeout(play, wait * 1000));
     };
     play();
 }

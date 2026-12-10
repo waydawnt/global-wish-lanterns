@@ -269,7 +269,7 @@ function MainWorld() {
         }
     }), []);
 
-    useEffect(() => { setFestiveDefault(!!festival); }, [festival]);
+    useEffect(() => { setFestiveDefault(festival ? festival.music || 'festive' : null); }, [festival]);
 
     // Once the scene is up: bring back your recent lanterns, and if this page
     // was opened from a shared link, release that lantern in front of you.

@@ -25,6 +25,7 @@ const WaterShader = {
             uRippleStrength: { value: 1 },
             uTime: { value: 0 },
             uMicro: { value: 1 },
+            uIce: { value: 0 },
             uDeep: { value: new THREE.Color().setRGB(0.002, 0.004, 0.007, THREE.LinearSRGBColorSpace) },
         },
     ]),
@@ -53,6 +54,7 @@ const WaterShader = {
         uniform float uRippleStrength;
         uniform float uTime;
         uniform float uMicro;
+        uniform float uIce;            // 1 = the lake is frozen (Christmas)
         uniform vec3 uDeep;
         varying vec4 vUv;
         varying vec3 vWorld;
@@ -72,10 +74,47 @@ const WaterShader = {
             return mix(texture2D(tRipplePrev, uv).r, texture2D(tRipple, uv).r, uRippleBlend);
         }
 
+        // Frozen lake: a frosted mirror. The reflection is softened more
+        // where the frost is thick, with drifts of snow and a few cracks.
+        vec3 ice(vec3 V, float dist) {
+            vec2 p = vWorld.xz;
+            float frost = vnoise(vec3(p * 0.11, 1.0)) * 0.65 + vnoise(vec3(p * 0.47, 7.0)) * 0.35;
+            float grain = vnoise(vec3(p * 5.0, 3.0));
+            float near = 1.0 - smoothstep(15.0, 90.0, dist);
+            vec2 jitter = vec2(vnoise(vec3(p * 2.3, 11.0)), vnoise(vec3(p * 2.3, 23.0))) - 0.5;
+            vec2 off = jitter * 0.012 * near;
+            float r = (0.004 + 0.014 * frost) / max(1.0, dist * 0.03);
+            vec3 refl = vec3(0.0);
+            vec2 taps[5] = vec2[5](vec2(0.0), vec2(0.4, 1.0), vec2(-0.5, -1.3), vec2(0.9, -0.5), vec2(-0.8, 1.9));
+            for (int i = 0; i < 5; i++) {
+                vec4 uv = vUv;
+                uv.xy += (off + taps[i] * vec2(r * 0.5, r * 1.5)) * uv.w;
+                refl += texture2DProj(tDiffuse, uv).rgb;
+            }
+            refl *= 0.2;
+            float cosT = clamp(V.y, 0.0, 1.0);
+            float fresnel = 0.09 + 0.91 * pow(1.0 - cosT, 4.0);
+            vec3 base = vec3(0.020, 0.040, 0.068) * (0.8 + 0.45 * frost);
+            vec3 col = mix(base, base * 0.35 + refl * 0.85, fresnel);
+            float drift = smoothstep(0.52, 0.68, frost + (grain - 0.5) * 0.08);
+            col = mix(col, vec3(0.10, 0.135, 0.20) * (0.85 + 0.3 * grain) + refl * 0.1, drift * 0.85);
+            // cracks: thin contour lines of a slow noise field
+            float n1 = vnoise(vec3(p * 0.16 + jitter * 0.12, 31.0));
+            float crack = (1.0 - smoothstep(0.0, 0.006 + dist * 0.00012, abs(n1 - 0.5))) * near;
+            col += vec3(0.07, 0.095, 0.14) * crack * (1.0 - drift);
+            col += vec3(0.05) * step(0.93, grain) * near * drift; // glints
+            return col;
+        }
+
         void main() {
             vec3 toCam = cameraPosition - vWorld;
             float dist = length(toCam);
             vec3 V = toCam / dist;
+            if (uIce > 0.5) {
+                gl_FragColor = vec4(ice(V, dist), 1.0);
+                #include <fog_fragment>
+                return;
+            }
             vec3 n = vec3(0.0, 1.0, 0.0);
             vec2 rip = vec2(0.0);
 
@@ -128,7 +167,7 @@ const WaterShader = {
     `,
 };
 
-export function createWater(renderer, tier, viewerXZ) {
+export function createWater(renderer, tier, viewerXZ, { frozen = false } = {}) {
     const geometry = new THREE.CircleGeometry(4500, 128); // round: no square edge from above
     const size = new THREE.Vector2();
     renderer.getDrawingBufferSize(size);
@@ -148,6 +187,7 @@ export function createWater(renderer, tier, viewerXZ) {
     const u = water.material.uniforms;
     u.uMicro.value = tier.microDetail;
     u.uRippleOn.value = ripples.enabled ? 1 : 0;
+    u.uIce.value = frozen ? 1 : 0;
     u.uRippleRect.value.set(viewerXZ.x, viewerXZ.y, RIPPLE_AREA, 0);
     if (ripples.enabled) {
         u.uRippleTexel.value = 1 / tier.rippleRes;
